@@ -26,6 +26,21 @@ submits any jobs. Paste the printed output back into the project thread.
 | G2 | Bio input code; Copernicus BGC and WOA23 download for 2023 | Done; download 56773859 |
 | G3 | Corrected build; NPZD start and boundary files; 5-day smoke, restart and cost test | Ready to run |
 
+Every round also gives the exact upload and run commands. The pattern, from
+Windows PowerShell with the files in Downloads:
+
+```powershell
+scp "$env:USERPROFILE\Downloads\g3_paste.txt" meleg@ilogin.ibex.kaust.edu.sa:/ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/
+```
+
+then on Ibex:
+
+```bash
+cd /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1
+sed -i 's/\r$//' g3_paste.txt          # strip Windows line endings
+bash g3_paste.txt 2>&1 | tee $HOME/d0_npzd_g3_paste.txt
+```
+
 Ibex paths: work folder `$ROOT/WORK/D0_NPZD_R1`, builds
 `$ROOT/BUILDS/CROCO_PARENT_D0/D0_NPZD_R1_MPI96_12X8/<job>`, with
 `ROOT=/ibex/project/c2383/CROCO_SETUP`.
