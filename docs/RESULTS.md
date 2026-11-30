@@ -3,9 +3,41 @@
 Newest first. Job numbers and states are as reported in the pasted output, not a
 live queue poll.
 
+## G3: build, start and boundary files, 5-day smoke test (30 November 2026)
+
+Scripts ready: [`ibex/g3`](../ibex/g3). Three chained jobs: corrected build;
+`g3_inputs.py` (start file = base 2022-12 restart + six bio tracers; boundary file
+= base 2023-01 GLORYS boundary + `<TRACER>_south/_north` and every bio time name
+the preprocessed `get_bry_bio.F` asks for); `g3_smoke.py` (A physics 5 d, B NPZD
+5 d, C NPZD 2 d + D 3 d from C's restart, all on one 96-rank node). The input
+builder was run end to end on synthetic files before release.
+
 ## G2: bio input code and source data (30 November 2026)
 
-Scripts ready: [`ibex/g2`](../ibex/g2). Reads `get_bry_bio.F`, the tracer loop in
+Source check run 15:38 UTC; download job 56773859.
+
+- **G1 build 56773084 compiled** (14 s) but failed my key check: switching on
+  `BIOLOGY` also switches on WENO5 advection for bio tracers
+  (`BIO_HADV_WENO5`), which needs **three ghost points**
+  (`THREE_GHOST_POINTS`, `THREE_GHOST_POINTS_TS`), so the array-bound macros
+  and `NTRA_T3DMIX` change. This is expected; the check now allows exactly that
+  set. Three ghost points widen every MPI halo exchange, so it adds cost to
+  physics too; G3 measures it.
+- **Boundaries**: `get_bry_bio.F` gives each bio tracer its own time variable
+  (`no3_time`, `o2_time`, ... for PISCES; the NChlPZD branch is read from the
+  preprocessed source in G3). If a time variable is missing, that tracer has no
+  boundary data (`got_tbry=.false.`).
+- **Start**: `get_initial.F` reads every tracer by name (`NO3`, `CHLA`, ...)
+  from the start file; a missing one is only reported, and
+  `ana_initial.F` then sets constants (CHLA 0.08, PHYTO 0.1, ZOO 0.06, DET 0.02,
+  O2 250). So all six are written into the start file.
+- **Nudging**: bio tracers get the same nudging coefficients as temperature.
+- **croco.in `biology:`** is read only with PISCES (iron dust file).
+- **Light**: PAR = 0.43 x net shortwave (`srflx`), attenuation
+  kwater 0.04 + kChla 0.024 x Chl. **Oxygen** air-sea exchange from 10 m wind
+  (`0.31 u10^2`) and OCMIP saturation.
+
+Scripts: [`ibex/g2`](../ibex/g2). Reads `get_bry_bio.F`, the tracer loop in
 `get_initial.F`, the analytical and nudging paths and the full NChlPZD parameter
 block; downloads Copernicus BGC 2022-12-15 to 2024-01-05 (daily chl, no3, o2;
 monthly also phyc, po4) and WOA23 nitrate, oxygen, phosphate, and prints Jan 2023

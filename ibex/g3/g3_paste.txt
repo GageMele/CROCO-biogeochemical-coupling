@@ -1,0 +1,735 @@
+# D0 NPZD round G3. Paste all of this into an Ibex login shell.
+# Writes five files and queues three jobs, each waiting for the one before:
+#   build (8 cores, minutes) -> inputs (4 cores, waits also for the G2 download) -> smoke test (1 node, 96 ranks, up to 6 h).
+# If a job fails, the jobs after it are cancelled automatically. Nothing running is touched.
+cat > /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g3_build.slurm <<'G3_BUILD_SLURMEOF'
+#!/bin/bash
+#SBATCH --account=pi-foxmd
+#SBATCH --partition=batch
+#SBATCH --job-name=NPZD_BUILD
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=16G
+#SBATCH --time=01:00:00
+#SBATCH --export=NONE
+#SBATCH --output=/ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/logs/g3_build_%j.out
+# NPZD D0 executable, build G3 (G1 compiled but its key check was too strict: WENO5 bio advection, which CROCO
+# switches on with BIOLOGY, needs three ghost points, so the array-bound macros change; that is expected).
+# NPZD D0 executable: a copy of the R4 source (same 12x8 layout, modules, flags, physics keys)
+# with only the biology switches changed in the REGIONAL block of cppdefs.h:
+#   BIOLOGY on, BIO_NChlPZD on (which turns OXYGEN on), BIO_BioEBUS / BIO_N2ChlPZD2 / PISCES off.
+# The job fails unless the source differs from R4 only in cppdefs.h and the jobcomp paths, the compiled macros
+# gain BIOLOGY, BIO_NChlPZD and OXYGEN, and every other compiled-key change is in the expected WENO5 / three-ghost-point
+# set, and the executable links. Also saves the preprocessed get_bry_bio.F (the bio boundary reader) as evidence.
+# It runs nothing; R4 and every running chain are untouched.
+set -euo pipefail
+export LC_ALL=C OMP_NUM_THREADS=1
+ROOT=/ibex/project/c2383/CROCO_SETUP
+R4=$ROOT/BUILDS/CROCO_PARENT_D0/GATE3U_EXACT_RESTART_R4_MPI96_12X8/52219017
+B=$ROOT/BUILDS/CROCO_PARENT_D0/D0_NPZD_R1_MPI96_12X8/$SLURM_JOB_ID
+test ! -e $B
+mkdir -p $B/EVIDENCE
+cp -a $R4/SOURCE $B/SOURCE
+chmod -R u+w $B/SOURCE/OCEAN
+O=$B/SOURCE/OCEAN
+
+python3 - $O/cppdefs.h <<'EOF'
+import re, sys
+p = sys.argv[1]
+L = open(p).read().split('\n')
+start = [i for i, l in enumerate(L) if re.match(r'^#(el)?if\s+defined\s+REGIONAL\b', l)]
+assert len(start) == 1, f'REGIONAL block starts found: {start}'
+s = start[0]
+e = next((i for i in range(s + 1, len(L)) if re.match(r'^#(elif|else|endif)\b', L[i])), len(L))
+print(f'REGIONAL block: lines {s + 1}-{e}')
+
+def setkey(name, on, indent):
+    hits = [i for i in range(s, e) if re.match(rf'^#\s*(define|undef)\s+{name}\b', L[i])]
+    assert len(hits) == 1, f'{name}: {len(hits)} define/undef lines in REGIONAL block'
+    i = hits[0]
+    new = f"#{' ' * indent}{'define' if on else 'undef '} {name}"
+    if re.match(rf'^#\s*{"define" if on else "undef"}\s+{name}\b', L[i]):
+        print(f'line {i + 1}: {name} already {"on" if on else "off"}: {L[i].strip()}')
+    else:
+        print(f'line {i + 1}: {L[i].strip()!r} -> {new.strip()!r}')
+        L[i] = new
+
+setkey('BIOLOGY', True, 1)
+setkey('BIO_NChlPZD', True, 2)
+setkey('BIO_BioEBUS', False, 2)
+setkey('BIO_N2ChlPZD2', False, 2)
+setkey('PISCES', False, 2)
+ox = [i for i in range(s, e) if re.match(r'^#\s*define\s+OXYGEN\b', L[i])]
+assert ox, 'No "#define OXYGEN" in the REGIONAL block (expected under "ifdef BIO_NChlPZD")'
+print(f'OXYGEN define at line {ox[0] + 1}')
+open(p, 'w').write('\n'.join(L))
+EOF
+
+n=0
+for old in /ibex/user/meleg/CROCO_SETUP/BUILDS/CROCO_PARENT_D0/GATE3U_EXACT_RESTART_R4_MPI96_12X8/52219017 $R4; do
+  c=$(grep -c "$old" $O/jobcomp || true); n=$((n+c))
+  sed -i "s|$old|$B|g" $O/jobcomp
+done
+echo "jobcomp_paths_redirected=$n"; test $n -ge 3
+if grep -q 'GATE3U_EXACT_RESTART_R4' $O/jobcomp; then echo 'STOP: jobcomp still points at R4'; exit 1; fi
+
+echo "-- source differences from R4 (must be cppdefs.h and jobcomp only):"
+diff -rq $R4/SOURCE $B/SOURCE | tee $B/EVIDENCE/source_diff_files.txt || true
+test "$(diff -rq $R4/SOURCE $B/SOURCE | awk '{print $2}' | xargs -n1 basename | sort | tr '\n' ' ')" = "cppdefs.h jobcomp "
+diff $R4/SOURCE/OCEAN/cppdefs.h $O/cppdefs.h | tee $B/EVIDENCE/cppdefs_h.diff || true
+
+module purge
+module load intel/2022.3 openmpi/4.1.4/intel2022.3 netcdf/4.9.1_intel22
+module list > $B/EVIDENCE/modules.txt 2>&1
+cd $O
+set +e
+t0=$(date +%s)
+./jobcomp --jobs $SLURM_CPUS_PER_TASK > $B/EVIDENCE/jobcomp.stdout 2> $B/EVIDENCE/jobcomp.stderr
+st=$?
+set -e
+echo "compile_exit_status=$st compile_seconds=$(( $(date +%s) - t0 ))"
+test $st -eq 0 || { tail -60 $B/EVIDENCE/jobcomp.stdout $B/EVIDENCE/jobcomp.stderr; exit 1; }
+test -x $B/croco
+echo "-- compiler warnings mentioning bio files (informational):"
+grep -iE "bio|npzd" $B/EVIDENCE/jobcomp.stderr | grep -iE "warn|error" | head -10 || true
+
+cpp -dM -I $B/COMPILE $B/COMPILE/cppdefs.h | sort > $B/EVIDENCE/compiled_cpp_macros.txt
+comm -13 $R4/EVIDENCE/compiled_cpp_macros.txt $B/EVIDENCE/compiled_cpp_macros.txt > $B/EVIDENCE/macros_added.txt
+comm -23 $R4/EVIDENCE/compiled_cpp_macros.txt $B/EVIDENCE/compiled_cpp_macros.txt > $B/EVIDENCE/macros_removed.txt
+echo "-- compiled keys added vs R4:";   cat $B/EVIDENCE/macros_added.txt
+echo "-- compiled keys removed vs R4 (must be none):"; cat $B/EVIDENCE/macros_removed.txt
+for k in BIOLOGY BIO_NChlPZD OXYGEN; do
+  grep -q "^#define $k " $B/EVIDENCE/macros_added.txt || { echo "STOP: $k not compiled in"; exit 1; }
+done
+for k in PISCES BIO_BioEBUS BIO_N2ChlPZD2; do
+  if grep -q "^#define $k " $B/EVIDENCE/compiled_cpp_macros.txt; then echo "STOP: $k compiled in"; exit 1; fi
+done
+ALLOWED=" BIOLOGY BIO_NChlPZD OXYGEN BIO_HADV_WENO5 THREE_GHOST_POINTS THREE_GHOST_POINTS_TS GLOBAL_1D_ARRAYETA GLOBAL_1D_ARRAYXI GLOBAL_2D_ARRAY START_1D_ARRAYETA START_1D_ARRAYXI START_2D_ARRAY NTRA_T3DMIX "
+bad=$(cat $B/EVIDENCE/macros_added.txt $B/EVIDENCE/macros_removed.txt | awk '{print $2}' | sort -u | while read k; do case "$ALLOWED" in *" $k "*) ;; *) echo "$k";; esac; done)
+if [ -n "$bad" ]; then echo "STOP: unexpected compiled-key changes: $bad"; exit 1; fi
+echo "compiled-key changes are all in the expected set"
+
+cpp -P -traditional -I$B/COMPILE $B/COMPILE/get_bry_bio.F > $B/EVIDENCE/get_bry_bio_pp.f 2>/dev/null || true
+echo "-- preprocessed get_bry_bio.F: names it asks the boundary file for ($(wc -l < $B/EVIDENCE/get_bry_bio_pp.f) lines):"
+grep -n -i -E "nf_inq_varid|itrc.eq|//'_|vname\(1" $B/EVIDENCE/get_bry_bio_pp.f | head -60 || true
+
+echo "-- tracer counts in the preprocessed source (informational):"
+grep -h -E "parameter *\((ntrc_bio|NT|ntrc_diabio)=" $B/COMPILE/*.f 2>/dev/null | sort | uniq -c | head -8 || true
+echo "-- bio tracer names in the executable (informational):"
+strings $B/croco | grep -E "^(NO3|Chla|CHLA|Phy|PHY|Zoo|ZOO|Det|SDet|DET|O2)[A-Za-z0-9_]*\b" | sort -u | head -20 || true
+grep -c "LLm0=576, MMm0=448, N=32)" $B/COMPILE/param.h || true
+grep -E "NP_XI=12, *NP_ETA=8" $B/COMPILE/param.h | head -2 || true
+
+ldd $B/croco > $B/EVIDENCE/executable_ldd.txt
+if grep -q 'not found' $B/EVIDENCE/executable_ldd.txt; then echo 'STOP: missing libraries'; exit 1; fi
+chmod 0555 $B/croco
+for old in $(dirname $B)/*/BUILD_OK; do
+  test -e "$old" || continue
+  test "$old" = "$B/BUILD_OK" || { mv "$old" "$old.superseded"; echo "set aside $old"; }
+done
+sha256sum $B/croco | awk '{print $1}' > $B/BUILD_OK
+echo "NPZD_BUILD_OK exe=$B/croco sha=$(cat $B/BUILD_OK)"
+G3_BUILD_SLURMEOF
+cat > /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g3_inputs.py <<'G3_INPUTS_PYEOF'
+#!/usr/bin/env python3
+"""D0 NPZD round G3, inputs: the NPZD start file and the January 2023 boundary file.
+
+Start     a copy of the base five-year chain's checked end-of-2022 restart (two records) with six tracers appended:
+          NO3, CHLA, PHYTO, ZOO, DET, O2 on (time, s_rho, eta_rho, xi_rho), both records equal.
+Boundary  a copy of the base chain's 2023-01 GLORYS boundary file with <TRACER>_south / _north appended on
+          (bry_time, s_rho, xi_rho), and every bio time variable name that CROCO's preprocessed get_bry_bio.F asks
+          for (for example no3_time), each a copy of bry_time.
+Physics variables are not touched (checked after writing).
+
+Values (Copernicus GLOBAL_MULTIYEAR_BGC_001_029, downloaded in G2):
+  NO3   = no3 (daily)                              mmol N m-3, clipped at 0
+  O2    = o2 (daily)                               mmol O2 m-3
+  CHLA  = chl (daily)                              mg Chl m-3, floor 0.01
+  PHYTO = phyc (monthly) x 16/106                  mmol N m-3, floor 0.01
+  ZOO   = 0.3 x PHYTO, DET = 0.2 x PHYTO           mmol N m-3, floor 0.01 (no zooplankton product before Nov 2023)
+Horizontal: each source level is filled from its nearest wet source cell, then bilinear to D0 rho points. Vertical:
+linear in z to the CROCO NEW_S_COORD depths of each column (theta_s 7, theta_b 2, hc 200, 32 levels, record zeta);
+constant above the top and below the deepest source level. Time: linear between daily means (centred at 12:00) and
+monthly means (centred mid-month).
+
+  python -B g3_inputs.py <output folder>
+"""
+import calendar
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+from netCDF4 import Dataset, num2date
+from scipy.interpolate import RegularGridInterpolator
+from scipy.ndimage import distance_transform_edt
+
+ROOT = Path('/ibex/project/c2383/CROCO_SETUP')
+BASE = ROOT / 'WORK/D0_SPINUP5YR_2016_R1'
+GRID = ROOT / 'DATA/CROCO_PARENT_D0_GRIDS/ACCEPTED/GATE1/50401774/croco_grd.nc'
+SOURCES = ROOT / 'DATA/CROCO_PARENT_D0_FORCING/BGC_SOURCES_R1'
+BUILDS = ROOT / 'BUILDS/CROCO_PARENT_D0/D0_NPZD_R1_MPI96_12X8'
+EPOCH = datetime(2000, 1, 1)
+THS, THB, HC, N = 7.0, 2.0, 200.0, 32
+TRACERS = ['NO3', 'CHLA', 'PHYTO', 'ZOO', 'DET', 'O2']
+UNITS = {'NO3': 'mmol N m-3', 'CHLA': 'mg Chl m-3', 'PHYTO': 'mmol N m-3', 'ZOO': 'mmol N m-3',
+         'DET': 'mmol N m-3', 'O2': 'mmol O2 m-3'}
+PHYSICS = ('zeta', 'ubar', 'vbar', 'u', 'v', 'temp', 'salt')
+ZS = [0, 25, 50, 75, 100, 150, 200, 300, 500, 1000, 1500]
+
+
+def require(ok, msg):
+    if not ok:
+        raise SystemExit(f'STOP: {msg}')
+
+
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 23), b''):
+            h.update(b)
+    return h.hexdigest()
+
+
+# ------------------------------------------------------------------ vertical grid (as n50_remap.py)
+def cs(sig):
+    c = (1 - np.cosh(THS * sig)) / (np.cosh(THS) - 1)
+    return (np.exp(THB * c) - 1) / (1 - np.exp(-THB))
+
+
+S_RHO = (np.arange(1, N + 1) - N - 0.5) / N
+S_W = (np.arange(0, N + 1) - N) / N
+CS_RHO, CS_W = cs(S_RHO), cs(S_W)
+
+
+def z_rho(h, zeta):
+    sh = (-1,) + (1,) * np.ndim(h)
+    z0 = (HC * S_RHO.reshape(sh) + CS_RHO.reshape(sh) * h) / (HC + h)
+    return zeta + (zeta + h) * z0
+
+
+def z_w(h, zeta):
+    sh = (-1,) + (1,) * np.ndim(h)
+    z0 = (HC * S_W.reshape(sh) + CS_W.reshape(sh) * h) / (HC + h)
+    return zeta + (zeta + h) * z0
+
+
+def vinterp(v_src, z_src, z_new):
+    """v_src (Ks, ...) on z_src (Ks,) increasing; z_new (K, ...). Linear, constant beyond the ends."""
+    ks = len(z_src)
+    j = np.clip(np.searchsorted(z_src, z_new), 1, ks - 1)
+    lo, hi = z_src[j - 1], z_src[j]
+    w = np.clip((z_new - lo) / (hi - lo), 0.0, 1.0)
+    a = np.take_along_axis(v_src, j - 1, 0)
+    b = np.take_along_axis(v_src, j, 0)
+    return a + w * (b - a)
+
+
+# ------------------------------------------------------------------ source fields
+class Source:
+    """One Copernicus file: per record, fill each level horizontally, interpolate to target points."""
+
+    def __init__(self, path, var, monthly):
+        self.ds = Dataset(path)
+        self.var = var
+        self.lon = np.asarray(self.ds['longitude'][:], 'f8')
+        self.lat = np.asarray(self.ds['latitude'][:], 'f8')
+        self.depth = np.asarray(self.ds['depth'][:], 'f8')
+        self.units = getattr(self.ds[var], 'units', '')
+        t = num2date(self.ds['time'][:], self.ds['time'].units, only_use_cftime_datetimes=False)
+        centre = []
+        for x in t:
+            x = datetime(x.year, x.month, x.day, x.hour, x.minute)
+            if monthly:
+                centre.append(x + timedelta(days=calendar.monthrange(x.year, x.month)[1] / 2) if x.day == 1 else x)
+            else:
+                centre.append(x + timedelta(hours=12) if x.hour == 0 else x)
+        self.t = np.array([(c - EPOCH).total_seconds() for c in centre])
+        self.cache = {}
+
+    def filled(self, i):
+        a = np.ma.masked_invalid(np.ma.asarray(self.ds[self.var][i]).astype('f8'))
+        out = np.empty(a.shape)
+        last = None
+        for k in range(a.shape[0]):
+            m = np.ma.getmaskarray(a[k])
+            if m.all():
+                require(last is not None, f'{self.var}: surface level is all land')
+                out[k] = out[k - 1]                      # below the deepest source level: repeat it
+                continue
+            idx = distance_transform_edt(m, return_distances=False, return_indices=True)
+            out[k] = np.ma.filled(a[k], np.nan)[idx[0], idx[1]]
+            last = k
+        return out
+
+    def at(self, i, lon, lat, tag):
+        key = (i, tag)
+        if key not in self.cache:
+            f = self.filled(i)
+            pts = np.stack([lat.ravel(), lon.ravel()], axis=-1)
+            vals = np.empty((f.shape[0], lon.size))
+            for k in range(f.shape[0]):
+                vals[k] = RegularGridInterpolator((self.lat, self.lon), f[k], bounds_error=False,
+                                                  fill_value=None)(pts)
+            self.cache[key] = vals.reshape((f.shape[0],) + lon.shape)
+        return self.cache[key]
+
+    def at_time(self, tsec, lon, lat, tag):
+        require(self.t[0] <= tsec <= self.t[-1], f'{self.var}: model time {tsec} outside the source records')
+        j = int(np.clip(np.searchsorted(self.t, tsec), 1, len(self.t) - 1))
+        w = (tsec - self.t[j - 1]) / (self.t[j] - self.t[j - 1])
+        return (1 - w) * self.at(j - 1, lon, lat, tag) + w * self.at(j, lon, lat, tag)
+
+
+def tracers_at(srcs, tsec, lon, lat, h, zeta, tag):
+    """All six tracers at model time tsec on (N,) + lon.shape."""
+    z = z_rho(h, zeta)
+    zsrc = -srcs['no3'].depth[::-1]
+    out = {}
+    for name, key in (('NO3', 'no3'), ('O2', 'o2'), ('CHLA', 'chl'), ('PHYC', 'phyc')):
+        v = srcs[key].at_time(tsec, lon, lat, tag)[::-1]
+        out[name] = vinterp(v, zsrc, z)
+    out['NO3'] = np.maximum(out['NO3'], 0.0)
+    out['CHLA'] = np.maximum(out['CHLA'], 0.01)
+    out['PHYTO'] = np.maximum(out.pop('PHYC') * 16.0 / 106.0, 0.01)
+    out['ZOO'] = np.maximum(0.3 * out['PHYTO'], 0.01)
+    out['DET'] = np.maximum(0.2 * out['PHYTO'], 0.01)
+    out['O2'] = np.maximum(out['O2'], 0.0)
+    return out
+
+
+# ------------------------------------------------------------------ CROCO's bio boundary names
+def bry_names():
+    builds = sorted(d for d in BUILDS.glob('*') if (d / 'BUILD_OK').is_file())
+    require(len(builds) == 1, f'expected one passed NPZD build in {BUILDS}, found {len(builds)}')
+    pp = builds[0] / 'EVIDENCE/get_bry_bio_pp.f'
+    require(pp.is_file() and pp.stat().st_size > 0, f'{pp} missing (G3 build saves it)')
+    text = pp.read_text(errors='replace')
+    lits = re.findall(r"nf_inq_varid\s*\(\s*bry_id\s*,\s*'([^']+)'", text, re.I)
+    times = sorted({x for x in lits if x.lower().endswith('_time') and x.lower() != 'bry_time'})
+    side_lits = sorted({x for x in lits if re.search(r'_(south|north)$', x, re.I)
+                        and x.split('_')[0].lower() not in PHYSICS})
+    concat = bool(re.search(r"//\s*'_(south|north|west|east)'", text, re.I))
+    return builds[0], times, side_lits, concat, lits
+
+
+# ------------------------------------------------------------------ main
+def main():
+    out = Path(sys.argv[1])
+    out.mkdir(parents=True, exist_ok=False)
+    dl = sorted(d for d in SOURCES.glob('*') if (d / 'DOWNLOAD_OK').is_file())
+    require(len(dl) >= 1, f'no finished G2 download in {SOURCES}')
+    src_dir = dl[-1]
+    require(subprocess.run(['sha256sum', '-c', '--quiet', 'SHA256SUMS'], cwd=src_dir).returncode == 0,
+            'G2 download checksums differ')
+    rst_src = Path(json.loads((BASE / 'nodes/2022-12_qc/report.json').read_text())['run']) / 'croco_rst.nc'
+    bry_src = Path(json.loads((BASE / 'inputs.json').read_text())['2023-01']['boundary'])
+    build, times, side_lits, concat, lits = bry_names()
+    print(f'sources {src_dir}\nrestart {rst_src}\nboundary {bry_src}\nbuild {build}')
+    print(f'get_bry_bio asks for: {lits}')
+    print(f'bio time names {times}; literal side names {side_lits}; name built from vname: {concat}')
+
+    srcs = {'no3': Source(src_dir / 'cmems/my_daily.nc', 'no3', False),
+            'o2': Source(src_dir / 'cmems/my_daily.nc', 'o2', False),
+            'chl': Source(src_dir / 'cmems/my_daily.nc', 'chl', False),
+            'phyc': Source(src_dir / 'cmems/my_monthly.nc', 'phyc', True)}
+    print('source units: ' + ', '.join(f'{k} [{s.units}]' for k, s in srcs.items()))
+
+    with Dataset(GRID) as g:
+        h = np.asarray(g['h'][:], 'f8')
+        mask = np.asarray(g['mask_rho'][:]) > 0.5
+        lon = np.asarray(g['lon_rho'][:], 'f8')
+        lat = np.asarray(g['lat_rho'][:], 'f8')
+    report = {'sources': str(src_dir), 'restart_source': str(rst_src), 'boundary_source': str(bry_src),
+              'build': str(build), 'bry_time_names': times, 'bry_side_literals': side_lits}
+
+    # ---- start file
+    rst = out / 'croco_rst_npzd_start_2023-01.nc'
+    shutil.copyfile(rst_src, rst)
+    with Dataset(rst, 'a') as d:
+        if 'Cs_rho' in d.ncattrs():
+            require(np.allclose(np.asarray(d.getncattr('Cs_rho')), CS_RHO, atol=2e-6), 'restart Cs_rho differs')
+        tvar = 'scrum_time' if 'scrum_time' in d.variables else 'time'
+        tt = np.asarray(d[tvar][:], 'f8')
+        dtype = d['temp'].dtype
+        zeta = np.asarray(d['zeta'][:], 'f8')
+        fields = [tracers_at(srcs, tt[r], lon, lat, h, zeta[r], 'grid') for r in range(len(tt))]
+        for name in TRACERS:
+            v = d.createVariable(name, dtype, d['temp'].dimensions)
+            v.long_name = f'{name} (NPZD start, G3)'
+            v.units = UNITS[name]
+            for r in range(len(tt)):
+                v[r] = fields[r][name]
+        d.npzd_start = 'G3: bio tracers appended by g3_inputs.py; physics unchanged'
+    for s in srcs.values():
+        s.cache = {k: v for k, v in s.cache.items() if k[1] != 'grid'}    # free the full-grid fields
+    with Dataset(rst) as d, Dataset(rst_src) as s:
+        for name in PHYSICS:
+            require(np.array_equal(np.ma.filled(d[name][:], 0), np.ma.filled(s[name][:], 0)), f'{name} changed')
+    print(f'start file {rst}  (records at {[ (EPOCH + timedelta(seconds=float(x))).isoformat() for x in tt]})')
+
+    # ---- boundary file
+    bry = out / 'croco_bry_npzd_Y2023M01.nc'
+    shutil.copyfile(bry_src, bry)
+    sides = {'south': 0, 'north': -1}
+    with Dataset(bry, 'a') as d:
+        bt = np.asarray(d['bry_time'][:], 'f8') * 86400.0
+        require(d['bry_time'].units.startswith('days since 2000-01-01'), 'bry_time units')
+        dtype = d['temp_south'].dtype
+        for tname in times:
+            v = d.createVariable(tname, 'f8', ('bry_time',))
+            v.setncatts({a: d['bry_time'].getncattr(a) for a in d['bry_time'].ncattrs()})
+            v[:] = d['bry_time'][:]
+        names = {}
+        for name in TRACERS:
+            for side in sides:
+                want = {f'{name}_{side}'} | {x for x in side_lits
+                                              if x.lower() == f'{name}_{side}'.lower() and x != f'{name}_{side}'}
+                names[(name, side)] = sorted(want)
+                for vn in want:
+                    v = d.createVariable(vn, dtype, ('bry_time', 's_rho', 'xi_rho'))
+                    v.units = UNITS[name]
+        for side, r in sides.items():
+            zs = np.asarray(d[f'zeta_{side}'][:], 'f8')
+            for t in range(len(bt)):
+                f = tracers_at(srcs, bt[t], lon[r][None, :], lat[r][None, :], h[r][None, :], zs[t][None, :], side)
+                for name in TRACERS:
+                    for vn in names[(name, side)]:
+                        d[vn][t] = f[name][:, 0, :]
+        missing = [x for x in side_lits if x not in d.variables]
+        require(not missing, f'boundary names CROCO reads but not written: {missing}')
+    with Dataset(bry) as d, Dataset(bry_src) as s:
+        for name in s.variables:
+            require(np.array_equal(np.ma.filled(d[name][:], 0), np.ma.filled(s[name][:], 0)), f'{name} changed')
+    print(f'boundary file {bry}  ({len(bt)} records)')
+
+    # ---- checks and summary
+    ok = True
+    with Dataset(rst) as d:
+        zeta = np.asarray(d['zeta'][-1], 'f8')
+        zw = z_w(h, zeta)
+        vol = np.diff(zw, axis=0) * mask[None]
+        print('\nstart (record 2), wet points:  tracer  min  mean  max  NaN')
+        for name in TRACERS:
+            a = np.asarray(d[name][-1], 'f8')
+            w = a[:, mask]
+            bad = int((~np.isfinite(w)).sum()) + int((w < 0).sum())
+            ok &= bad == 0
+            print(f'  {name:6s} {np.nanmin(w):9.4f} {np.nansum(a * vol) / vol.sum():9.4f} {np.nanmax(w):9.4f} {bad}')
+            report[f'start_{name}'] = [float(np.nanmin(w)), float(np.nanmax(w)), bad]
+        zr = z_rho(h, zeta)
+        inner = mask & (lon > 37.5) & (lon < 39.5) & (lat > 21) & (lat < 23) & (h > 1500)
+        print('\ninterior (37.5-39.5E, 21-23N, deeper than 1500 m) mean start profile')
+        print('  depth ' + ' '.join(f'{n:>8s}' for n in TRACERS))
+        for zz in ZS:
+            k = np.abs(zr + zz).argmin(axis=0)
+            row = [float(np.take_along_axis(np.asarray(d[n][-1], 'f8'), k[None], 0)[0][inner].mean()) for n in TRACERS]
+            print(f'  {zz:5d} ' + ' '.join(f'{x:8.3f}' for x in row))
+    with Dataset(bry) as d:
+        for side in sides:
+            print(f'\n{side} boundary, record 1, mean over the line by depth')
+            zs = np.asarray(d[f'zeta_{side}'][0], 'f8')
+            r = sides[side]
+            zr = z_rho(h[r], zs)
+            wet = mask[r]
+            print('  depth ' + ' '.join(f'{n:>8s}' for n in TRACERS))
+            for zz in ZS:
+                k = np.abs(zr + zz).argmin(axis=0)
+                deep = wet & (h[r] > zz)
+                if not deep.any():
+                    continue
+                row = [float(np.take_along_axis(np.asarray(d[f'{n}_{side}'][0], 'f8'), k[None], 0)[0][deep].mean())
+                       for n in TRACERS]
+                print(f'  {zz:5d} ' + ' '.join(f'{x:8.3f}' for x in row))
+            for n in TRACERS:
+                a = np.asarray(d[f'{n}_{side}'][:], 'f8')
+                bad = int((~np.isfinite(a)).sum()) + int((a < 0).sum())
+                ok &= bad == 0
+    report['ok'] = bool(ok)
+    report['files'] = {p.name: sha(p) for p in (rst, bry)}
+    (out / 'report.json').write_text(json.dumps(report, indent=1) + '\n')
+    require(ok, 'non-finite or negative bio values')
+    (out / 'INPUTS_OK').write_text(f'{datetime.utcnow():%FT%TZ}\n')
+    print(f'\nG3_INPUTS_OK {out}')
+
+
+if __name__ == '__main__':
+    main()
+G3_INPUTS_PYEOF
+cat > /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g3_smoke.py <<'G3_SMOKE_PYEOF'
+#!/usr/bin/env python3
+"""D0 NPZD round G3, smoke test: four short runs on one 96-rank node, January 2023.
+
+  A  physics only, R4 executable,   2023-01-01 -> 01-06 (5 days)  from the base chain's end-of-2022 restart
+  B  NPZD executable,               2023-01-01 -> 01-06 (5 days)  from the G3 NPZD start file
+  C  NPZD,                          2023-01-01 -> 01-03 (2 days)  from the G3 NPZD start file
+  D  NPZD,                          2023-01-03 -> 01-06 (3 days)  from C's restart
+Same croco.in template, ERA5, tides and physics boundaries as the base chain (spinup_chain.py is imported, never
+edited); B, C, D read the G3 boundary file with bio values. Reports:
+  * completion of each run, seconds per model day, NPZD / physics cost ratio
+  * D's final restart against B's (exact restart, physics and bio)
+  * B's final physics against A's (biology should not change physics)
+  * B's bio tracers at the end: min/mean/max, negative and non-finite counts, nitrogen inventory change
+  * output file sizes
+Writes report.json and prints G3_SMOKE=PASS or FAIL with reasons.
+
+  python -B g3_smoke.py <run folder>      (inside a 96-rank job)
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+from netCDF4 import Dataset
+
+BASE_HOME = Path('/ibex/project/c2383/CROCO_SETUP/WORK/D0_SPINUP5YR_2016_R1')
+sys.path.insert(0, str(BASE_HOME))
+import spinup_chain as sc  # noqa: E402
+
+W = sc.WORK / 'D0_NPZD_R1'
+BUILDS = sc.PROJECT / 'BUILDS/CROCO_PARENT_D0/D0_NPZD_R1_MPI96_12X8'
+MONTH = '2023-01'
+T0 = datetime(2023, 1, 1)
+BIO = ['NO3', 'CHLA', 'PHYTO', 'ZOO', 'DET', 'O2']
+PHYS = ['zeta', 'ubar', 'vbar', 'u', 'v', 'temp', 'salt']
+
+
+def npzd_exe():
+    builds = sorted(d for d in BUILDS.glob('*') if (d / 'BUILD_OK').is_file() and (d / 'croco').is_file())
+    sc.require(len(builds) == 1, f'Expected one passed NPZD build in {BUILDS}, found {len(builds)}')
+    exe = builds[0] / 'croco'
+    sc.require(sc.sha(exe) == (builds[0] / 'BUILD_OK').read_text().split()[0], 'NPZD executable differs from BUILD_OK')
+    return exe
+
+
+def inputs_dir():
+    dirs = sorted(d for d in (W / 'inputs').glob('*') if (d / 'INPUTS_OK').is_file())
+    sc.require(len(dirs) >= 1, 'No finished G3 inputs')
+    return dirs[-1]
+
+
+def run_one(top, name, exe, start_day, days, initial, bry, p):
+    run = top / name
+    run.mkdir(parents=True)
+    (run / 'CROCO_FILES').mkdir()
+    (run / 'ERA5').mkdir()
+    for f, path in zip(sc.FIELDS, p['era']):
+        (run / 'ERA5' / f'{f}_{sc.key(MONTH)}.nc').symlink_to(path)
+    (run / 'CROCO_FILES/croco_grd.nc').symlink_to(sc.GRID)
+    (run / 'CROCO_FILES/croco_bry.nc').symlink_to(bry)
+    (run / 'CROCO_FILES/croco_frc.nc').symlink_to(p['tide'])
+    start = T0 + timedelta(days=start_day)
+    end = start + timedelta(days=days)
+    text = sc.TEMPLATE.read_text()
+    for k, v in {'title': [f'D0 NPZD G3 smoke {name}'],
+                 'time_stepping': [f'{days * 1440} {sc.DT} 30 60'],
+                 'start_date': [start.strftime('%Y-%m-%d 00:00:00')],
+                 'end_date': [end.strftime('%Y-%m-%d 00:00:00')],
+                 'grid': ['CROCO_FILES/croco_grd.nc'],
+                 'forcing': ['CROCO_FILES/croco_frc.nc'],
+                 'boundary': ['CROCO_FILES/croco_bry.nc'],
+                 'initial': initial,
+                 'online': [f'{start.year} {start.month} 24 {start.year} {start.month}', f'{run}/ERA5/']}.items():
+        text = sc.edit_block(text, k, v)
+    (run / 'croco.in').write_text(text)
+    shutil.copy2(exe, run / 'croco_model')
+    (run / 'croco_model').chmod(0o555)
+    cmd = ['srun', '--exact', '--mpi=pmi2', f'--ntasks={sc.RANKS}', f'--ntasks-per-node={sc.RANKS}',
+           '--cpus-per-task=1', '--cpu-bind=cores', '--kill-on-bad-exit=1', './croco_model', 'croco.in']
+    t = datetime.now()
+    with (run / 'croco.out').open('w') as out, (run / 'croco.err').open('w') as err:
+        status = subprocess.run(cmd, cwd=run, stdout=out, stderr=err).returncode
+    sec = (datetime.now() - t).total_seconds()
+    log = (run / 'croco.out').read_text(errors='replace') + (run / 'croco.err').read_text(errors='replace')
+    fatal = re.findall(r'.*(?:blow[\s*_-]*up|segmentation fault|forrtl: severe|error termination|\bnan\b).*', log, re.I)
+    missing = re.findall(r'.*(?:cannot find|not found|ERROR).*', log)
+    ok = status == 0 and 'MAIN: DONE' in log and not fatal
+    res = dict(run=str(run), exit=status, done='MAIN: DONE' in log, seconds=round(sec), sec_per_day=round(sec / days, 1),
+               fatal=fatal[:5], messages=missing[:12], ok=ok,
+               sizes_MB={f.name: round(f.stat().st_size / 2**20) for f in run.glob('croco_*.nc')})
+    print(f'-- run {name}: exit {status}, MAIN: DONE {res["done"]}, {sec:.0f} s ({sec / days:.0f} s per model day)',
+          flush=True)
+    for m in res['messages']:
+        print(f'   log: {m.strip()[:160]}')
+    for m in res['fatal']:
+        print(f'   FATAL: {m.strip()[:160]}')
+    return res
+
+
+def last(path, name, rec=-1):
+    with Dataset(path) as d:
+        return np.ma.filled(np.ma.asarray(d[name][rec]).astype('f8'), np.nan)
+
+
+def compare(a, b, names):
+    out = {}
+    for n in names:
+        try:
+            out[n] = float(np.nanmax(np.abs(last(a, n) - last(b, n))))
+        except Exception as e:
+            out[n] = f'ERR {e}'
+    return out
+
+
+def bio_stats(path, rec, mask, vol):
+    s = {}
+    with Dataset(path) as d:
+        for n in BIO:
+            a = np.ma.filled(np.ma.asarray(d[n][rec]).astype('f8'), np.nan)
+            w = a[:, mask]
+            s[n] = dict(min=float(np.nanmin(w)), mean=float(np.nansum(a * vol) / vol.sum()), max=float(np.nanmax(w)),
+                        negative=int((w < 0).sum()), nonfinite=int((~np.isfinite(w)).sum()),
+                        surface_mean=float(np.nanmean(a[-1][mask])))
+    s['N_inventory_mmol'] = float(sum(np.nansum(
+        np.ma.filled(np.ma.asarray(Dataset(path)[n][rec]).astype('f8'), 0) * vol) for n in ('NO3', 'PHYTO', 'ZOO', 'DET')))
+    return s
+
+
+def volumes(path, rec):
+    sys.path.insert(0, str(W))
+    import g3_inputs as gi
+    with Dataset(sc.GRID) as g:
+        h = np.asarray(g['h'][:], 'f8')
+        mask = np.asarray(g['mask_rho'][:]) > 0.5
+        area = 1.0 / (np.asarray(g['pm'][:], 'f8') * np.asarray(g['pn'][:], 'f8'))
+    zeta = last(path, 'zeta', rec)
+    return mask, np.diff(gi.z_w(h, zeta), axis=0) * area[None] * mask[None]
+
+
+def main():
+    top = Path(sys.argv[1])
+    top.mkdir(parents=True, exist_ok=False)
+    sc.require(os.environ.get('SLURM_NTASKS') == str(sc.RANKS), f'Expected {sc.RANKS} MPI ranks')
+    p = json.loads((sc.HOME / 'inputs.json').read_text())[MONTH]
+    base_rst = Path(json.loads((sc.HOME / 'nodes/2022-12_qc/report.json').read_text())['run']) / 'croco_rst.nc'
+    sc.restart_check(base_rst, MONTH)
+    ind = inputs_dir()
+    rst_bio, bry_bio = ind / 'croco_rst_npzd_start_2023-01.nc', ind / 'croco_bry_npzd_Y2023M01.nc'
+    r4, npzd = sc.R4_EXE, npzd_exe()
+    sc.require(sc.sha(r4) == sc.R4_SHA, 'R4 executable changed')
+    print(f'inputs {ind}\nR4 {r4}\nNPZD {npzd}\nbase restart {base_rst}', flush=True)
+
+    res = {}
+    res['A'] = run_one(top, 'A_phys_5d', r4, 0, 5, ['2', str(base_rst)], p['boundary'], p)
+    res['B'] = run_one(top, 'B_npzd_5d', npzd, 0, 5, ['2', str(rst_bio)], bry_bio, p)
+    res['C'] = run_one(top, 'C_npzd_2d', npzd, 0, 2, ['2', str(rst_bio)], bry_bio, p)
+    if res['C']['ok']:
+        res['D'] = run_one(top, 'D_npzd_3d', npzd, 2, 3, ['2', str(top / 'C_npzd_2d/croco_rst.nc')], bry_bio, p)
+
+    reasons = [f'run {k} failed' for k, v in res.items() if not v['ok']]
+    A, B = top / 'A_phys_5d/croco_rst.nc', top / 'B_npzd_5d/croco_rst.nc'
+    if res['A']['ok'] and res['B']['ok']:
+        res['cost_ratio_B_over_A'] = round(res['B']['seconds'] / res['A']['seconds'], 2)
+        res['physics_B_minus_A_maxabs'] = compare(A, B, PHYS)
+        print(f"\nNPZD / physics cost: {res['cost_ratio_B_over_A']} "
+              f"({res['B']['sec_per_day']} vs {res['A']['sec_per_day']} s per model day)")
+        print('physics after 5 days, max |B - A|: ' +
+              ', '.join(f'{k} {v:.3g}' if isinstance(v, float) else f'{k} {v}'
+                        for k, v in res['physics_B_minus_A_maxabs'].items()))
+    if res.get('D', {}).get('ok') and res['B']['ok']:
+        D = top / 'D_npzd_3d/croco_rst.nc'
+        diff = compare(B, D, PHYS + BIO)
+        res['restart_D_minus_B_maxabs'] = diff
+        exact = all(isinstance(v, float) and v == 0.0 for v in diff.values())
+        res['restart_exact'] = exact
+        print('restart 2+3 days vs 5 days, max |D - B|: ' +
+              ', '.join(f'{k} {v:.3g}' if isinstance(v, float) else f'{k} {v}' for k, v in diff.items()))
+        print(f'restart exact: {exact}')
+        if not exact:
+            reasons.append('restart not exact')
+    if res['B']['ok']:
+        mask, vol0 = volumes(top / 'B_npzd_5d/croco_rst.nc', -1)
+        s0 = bio_stats(inputs_dir() / 'croco_rst_npzd_start_2023-01.nc', -1, mask, volumes(rst_bio, -1)[1])
+        s1 = bio_stats(B, -1, mask, vol0)
+        res['bio_start'], res['bio_end'] = s0, s1
+        print('\nbio tracers, start -> end of B (volume mean; surface mean; min; negatives; non-finite)')
+        for n in BIO:
+            a, b = s0[n], s1[n]
+            print(f'  {n:6s} mean {a["mean"]:9.4f} -> {b["mean"]:9.4f}  surface {a["surface_mean"]:9.4f} -> '
+                  f'{b["surface_mean"]:9.4f}  min {b["min"]:9.4g}  neg {b["negative"]}  nonfinite {b["nonfinite"]}')
+            if b['nonfinite']:
+                reasons.append(f'{n} non-finite')
+            if b['min'] < -1e-6:
+                reasons.append(f'{n} negative (min {b["min"]:.3g})')
+        dn = (s1['N_inventory_mmol'] - s0['N_inventory_mmol']) / s0['N_inventory_mmol']
+        res['N_inventory_change'] = dn
+        print(f'  total nitrogen (NO3+PHYTO+ZOO+DET) change over 5 days: {100 * dn:+.3f} % (open boundaries)')
+    print('\noutput sizes (MB): ' + '; '.join(f'{k}: {v["sizes_MB"]}' for k, v in res.items()
+                                             if isinstance(v, dict) and 'sizes_MB' in v))
+    res['reasons'] = reasons
+    (top / 'report.json').write_text(json.dumps(res, indent=1, default=str) + '\n')
+    print(f'\nG3_SMOKE={"PASS" if not reasons else "FAIL"} {"; ".join(reasons)}')
+
+
+if __name__ == '__main__':
+    main()
+G3_SMOKE_PYEOF
+cat > /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g3_inputs.slurm <<'G3_INPUTS_SLURMEOF'
+#!/bin/bash
+#SBATCH --account=pi-foxmd
+#SBATCH --partition=batch
+#SBATCH --job-name=NPZD_INPUTS
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=32G
+#SBATCH --time=02:00:00
+#SBATCH --export=NONE
+#SBATCH --output=/ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/logs/g3_inputs_%j.out
+# NPZD start and January 2023 boundary files (g3_inputs.py); reads the base chain, writes only WORK/D0_NPZD_R1/inputs.
+set -euo pipefail
+export LC_ALL=C OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4
+W=/ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1
+cd $W
+/ibex/project/c2383/CROCO_SETUP/ENVS/croco_pyenv/bin/python -B $W/g3_inputs.py $W/inputs/$SLURM_JOB_ID
+G3_INPUTS_SLURMEOF
+cat > /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g3_smoke.slurm <<'G3_SMOKE_SLURMEOF'
+#!/bin/bash
+#SBATCH --account=pi-foxmd
+#SBATCH --partition=batch
+#SBATCH --job-name=NPZD_SMOKE
+#SBATCH --nodes=1
+#SBATCH --ntasks=96
+#SBATCH --cpus-per-task=1
+#SBATCH --constraint=cpu_amd_epyc_9655
+#SBATCH --mem=128G
+#SBATCH --time=06:00:00
+#SBATCH --export=NONE
+#SBATCH --output=/ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/logs/g3_smoke_%j.out
+# Smoke test (g3_smoke.py): physics 5 d, NPZD 5 d, NPZD 2 d + 3 d restart, same node; runs only in WORK/D0_NPZD_R1/smoke.
+set -euo pipefail
+umask 007
+export LC_ALL=C OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export SLURM_EXPORT_ENV=ALL
+module purge
+module load intel/2022.3 openmpi/4.1.4/intel2022.3 netcdf/4.9.1_intel22
+ulimit -s unlimited
+W=/ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1
+cd $W
+/ibex/project/c2383/CROCO_SETUP/ENVS/croco_pyenv/bin/python -B $W/g3_smoke.py $W/smoke/$SLURM_JOB_ID
+G3_SMOKE_SLURMEOF
+cd /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1 && sha256sum g3_build.slurm g3_inputs.py g3_smoke.py g3_inputs.slurm g3_smoke.slurm
+st=$(sacct -j 56773859 -n -X -o State | awk '{print $1}' | head -1); echo "G2 download job 56773859: $st"
+case "$st" in
+  COMPLETED) dep_dl="" ;;
+  PENDING|RUNNING|CONFIGURING) dep_dl=":56773859" ;;
+  *) echo "STOP: the G2 download did not complete; paste: tail -60 /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/logs/g2_download_56773859.out"; dep_dl="FAIL" ;;
+esac
+if [ "$dep_dl" != "FAIL" ]; then
+  b=$(sbatch --parsable /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g3_build.slurm)
+  i=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency=afterok:$b$dep_dl /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g3_inputs.slurm)
+  s=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency=afterok:$i /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g3_smoke.slurm)
+  echo "g3_build_job=$b g3_inputs_job=$i g3_smoke_job=$s"
+  squeue -j $b,$i,$s -o '%i %j %T %r'
+fi

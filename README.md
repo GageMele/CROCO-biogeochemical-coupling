@@ -22,8 +22,9 @@ submits any jobs. Paste the printed output back into the project thread.
 
 | Round | What it does | State |
 |---|---|---|
-| G1 | Read-only inventory; NPZD build from the R4 source | Inventory done; build 56773084 |
-| G2 | Bio input code; Copernicus BGC and WOA23 download for 2023 | Ready to run |
+| G1 | Read-only inventory; NPZD build from the R4 source | Done; build compiled, check too strict |
+| G2 | Bio input code; Copernicus BGC and WOA23 download for 2023 | Done; download 56773859 |
+| G3 | Corrected build; NPZD start and boundary files; 5-day smoke, restart and cost test | Ready to run |
 
 Ibex paths: work folder `$ROOT/WORK/D0_NPZD_R1`, builds
 `$ROOT/BUILDS/CROCO_PARENT_D0/D0_NPZD_R1_MPI96_12X8/<job>`, with
