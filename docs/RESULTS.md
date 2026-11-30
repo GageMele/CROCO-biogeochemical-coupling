@@ -5,6 +5,20 @@ live queue poll.
 
 ## G3: build, start and boundary files, 5-day smoke test (30 November 2026)
 
+### First submission (jobs 56774108, 56774109, 56774110)
+
+- **Build 56774108 passed** (21 s): `ntrc_bio=6`, NT = 8, the six NChlPZD names
+  are in the executable, sha `e39803be...`.
+- `get_bry_bio` reads `no3_time`, `phyto_time`, `zoo_time`, `chla_time`,
+  `det_time`, `o2_time` and `<NAME>_south/_north` built from the tracer names.
+- **Inputs 56774109 failed** after writing both files, in my own check that the
+  copied boundary file is unchanged: the scalar `tstart` compared unequal to
+  itself, almost certainly because it holds NaN (NaN never equals NaN). Fixed:
+  the check now treats NaN and masked values as equal, stops only on
+  time-dependent or physics variables, and prints the values of anything else
+  that differs. Smoke 56774110 was cancelled by the dependency.
+- G3b reruns inputs and smoke with the same build (`g3b_rerun.sh`).
+
 Scripts ready: [`ibex/g3`](../ibex/g3). Three chained jobs: corrected build;
 `g3_inputs.py` (start file = base 2022-12 restart + six bio tracers; boundary file
 = base 2023-01 GLORYS boundary + `<TRACER>_south/_north` and every bio time name

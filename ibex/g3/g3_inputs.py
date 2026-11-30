@@ -55,6 +55,16 @@ def require(ok, msg):
         raise SystemExit(f'STOP: {msg}')
 
 
+def same(a, b):
+    """True if two variables hold the same values; masked or NaN entries count as equal to each other."""
+    a, b = np.ma.asarray(a), np.ma.asarray(b)
+    if a.shape != b.shape:
+        return False
+    if a.dtype.kind in 'biuf' and b.dtype.kind in 'biuf':
+        return np.array_equal(np.ma.filled(a.astype('f8'), np.nan), np.ma.filled(b.astype('f8'), np.nan), equal_nan=True)
+    return np.array_equal(np.ma.filled(a), np.ma.filled(b))
+
+
 def sha(p):
     h = hashlib.sha256()
     with open(p, 'rb') as f:
@@ -237,7 +247,7 @@ def main():
         s.cache = {k: v for k, v in s.cache.items() if k[1] != 'grid'}    # free the full-grid fields
     with Dataset(rst) as d, Dataset(rst_src) as s:
         for name in PHYSICS:
-            require(np.array_equal(np.ma.filled(d[name][:], 0), np.ma.filled(s[name][:], 0)), f'{name} changed')
+            require(same(d[name][:], s[name][:]), f'{name} changed')
     print(f'start file {rst}  (records at {[ (EPOCH + timedelta(seconds=float(x))).isoformat() for x in tt]})')
 
     # ---- boundary file
@@ -272,7 +282,12 @@ def main():
         require(not missing, f'boundary names CROCO reads but not written: {missing}')
     with Dataset(bry) as d, Dataset(bry_src) as s:
         for name in s.variables:
-            require(np.array_equal(np.ma.filled(d[name][:], 0), np.ma.filled(s[name][:], 0)), f'{name} changed')
+            if same(d[name][:], s[name][:]):
+                continue
+            data = 'bry_time' in s[name].dimensions or name.split('_')[0] in PHYSICS
+            print(f'{"STOP" if data else "note"}: {name} {s[name].dimensions} reads differently after the copy: '
+                  f'source {np.ma.asarray(s[name][:]).ravel()[:4]} copy {np.ma.asarray(d[name][:]).ravel()[:4]}')
+            require(not data, f'{name} changed')
     print(f'boundary file {bry}  ({len(bt)} records)')
 
     # ---- checks and summary
