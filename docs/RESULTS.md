@@ -14,6 +14,33 @@ builder was run end to end on synthetic files before release.
 
 ## G2: bio input code and source data (30 November 2026)
 
+### G2 download: source check (job 56773859, January 2023 means)
+
+Copernicus multiyear BGC daily: 387 records 2022-12-15 to 2024-01-05, 60 levels,
+25 x 19 cells over the box. Its Red Sea is shallow: no wet point below 1266 m, so
+G3 repeats the deepest value down to the D0 bottom (about 2800 m).
+
+| Interior 37.5-39.5E, 21-23N | Copernicus | WOA23 (Jan / annual) |
+|---|---|---|
+| Surface NO3 | 0.003 | 0.11 / 0.13 |
+| Nitracline (NO3 reaches about 2-5) | 125-150 m | 125-150 m |
+| NO3 at 200 m | 6.2 | 18.9 |
+| NO3 maximum | about 19 at 500 m | about 18.5 at 300-400 m |
+| Surface O2 | 201 | 195 |
+| O2 minimum | 20 at 500 m | 28-41 at 500 m |
+| O2 at 1000 m | 42 | 80-89 |
+| Surface chl / deep chl maximum | 0.09 / 0.30 at about 100 m | |
+| Phytoplankton carbon, surface | 1.0 mmol C m-3 (0.16 mmol N) | |
+
+South edge is slightly richer (surface chl 0.13, nitracline shallower), north
+edge poorer (0.08). The surface is nitrogen-starved, as expected for the central
+Red Sea in winter. Points to follow up: Copernicus has less nitrate at 150-250 m
+than WOA23 (but WOA23 repeats 18.885 at 200 m in all three regions, a sign of
+very sparse data), and only half WOA23's oxygen below 700 m. Starting
+chlorophyll (Chl:C about 0.0075 g g-1) is below the model's maximum (0.0535).
+Surface chlorophyll is to be checked against OC-CCI before the G4 pilot.
+
+
 Source check run 15:38 UTC; download job 56773859.
 
 - **G1 build 56773084 compiled** (14 s) but failed my key check: switching on
