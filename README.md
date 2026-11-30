@@ -1,0 +1,29 @@
+# CROCO biogeochemical coupling: D0 Red Sea parent
+
+Adding biogeochemistry to the D0 central Red Sea parent model: first a simple
+NPZD model (CROCO `BIO_NChlPZD` with oxygen), later PISCES.
+
+- [Plan and tests](docs/PLAN.md)
+- [Results log](docs/RESULTS.md)
+- Ibex scripts, one folder per round: [`ibex/`](ibex/)
+
+The physics setup this builds on is in
+[croco-parent-D0](https://github.com/GageMele/croco-parent-D0) (D0 case) and
+[croco-skeleton](https://github.com/GageMele/croco-skeleton) (general workflow).
+Biology runs use their own executable, folders and restarts; the physics
+reference runs are never changed.
+
+## How the rounds work
+
+Each round is a folder under `ibex/` with a `*_paste.txt` file. Paste it into an
+Ibex login shell: it writes the round's scripts into
+`/ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1`, runs any read-only checks and
+submits any jobs. Paste the printed output back into the project thread.
+
+| Round | What it does | State |
+|---|---|---|
+| G1 | Read-only inventory; NPZD build from the R4 source | Ready to run |
+
+Ibex paths: work folder `$ROOT/WORK/D0_NPZD_R1`, builds
+`$ROOT/BUILDS/CROCO_PARENT_D0/D0_NPZD_R1_MPI96_12X8/<job>`, with
+`ROOT=/ibex/project/c2383/CROCO_SETUP`.

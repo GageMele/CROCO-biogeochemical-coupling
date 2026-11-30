@@ -1,0 +1,334 @@
+# D0 NPZD round G1. Paste all of this into an Ibex login shell.
+# It writes two files, runs the read-only inventory (a few minutes) and submits one 1-hour compile job.
+# Nothing running is touched.
+mkdir -p /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/logs
+cat > /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g1_inventory.sh <<'G1INVEOF'
+#!/bin/bash
+# D0 NPZD biogeochemistry, round G1: READ-ONLY inventory.
+# Submits, changes and deletes nothing (only creates the empty work folder).
+#
+# Collects what is needed to build and test an NPZD (CROCO BIO_NChlPZD + OXYGEN)
+# version of the D0 parent:
+#   - which biology code the R4 source tree actually contains, its tracer names,
+#     parameters and how bio tracers are read at the start and at the boundaries
+#   - the production croco.in template's tracer-length lists
+#   - the base five-year chain's 2022-12 restart and 2023-01 inputs (the test start)
+#   - Copernicus Marine BGC and ocean-colour products for Red Sea initial,
+#     boundary and validation data (catalogue only, nothing downloaded)
+#   - local CROCO/PISCES/pytools copies and any BGC data already on Ibex
+#
+#   bash /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g1_inventory.sh 2>&1 | tee $HOME/d0_npzd_g1.txt
+#
+# Login node is fine; it takes a few minutes (the catalogue query is the slow part).
+
+ROOT=/ibex/project/c2383/CROCO_SETUP
+R4=$ROOT/BUILDS/CROCO_PARENT_D0/GATE3U_EXACT_RESTART_R4_MPI96_12X8/52219017
+O=$R4/SOURCE/OCEAN
+W=$ROOT/WORK/D0_NPZD_R1
+TPL=$ROOT/CONFIGS/CROCO_PARENT_D0/AUG2020_PRODUCTION31D_R4_MPI96_FROM_JUL_R1/croco.in
+PY=$ROOT/ENVS/croco_pyenv/bin/python
+CM=$ROOT/ENVS/croco_pyenv/bin/copernicusmarine
+sec() { echo; echo "===== $* ====="; }
+mkdir -p $W/logs
+
+sec "0. Date, host, storage"
+date -u; hostname
+df -h /ibex/project/c2383 | tail -1
+echo "my jobs in the queue: $(squeue -u $USER -h | wc -l) (not touched)"
+
+sec "1. R4 build: source layout and CROCO version clues"
+ls $R4; echo "-- SOURCE:"; ls $R4/SOURCE
+echo "OCEAN files: $(ls $O | wc -l)"
+for f in $R4/SOURCE/VERSION* $R4/SOURCE/*/VERSION* $R4/SOURCE/README* $R4/SOURCE/CHANGELOG*; do
+  [ -f "$f" ] && { echo "-- $f"; head -8 "$f"; }
+done
+echo "-- version strings in OCEAN:"
+grep -rhoE "CROCO[ _-]?v?[0-9]+\.[0-9]+(\.[0-9]+)?" $O 2>/dev/null | sort | uniq -c | head
+
+sec "2. Biology sources in R4 OCEAN"
+ls $O | grep -iE 'bio|pisces|npzd|trc|p4z|o2|nchl|ebus|sed' | tr '\n' ' '; echo
+echo "-- files mentioning BIO_NChlPZD:"
+grep -l "BIO_NChlPZD" $O/*.F $O/*.h $O/*.F90 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' '; echo
+echo "-- Makefile source lines with bio:"
+grep -n -iE "bio|pisces" $O/Makefile 2>/dev/null | head -12
+
+sec "3. R4 cppdefs.h: biology lines inside the REGIONAL block, and cppdefs_dev.h logic"
+awk '/^#(el)?if[ \t]+defined[ \t]+REGIONAL/{f=1;print NR": "$0;next} f&&/^#(elif|else|endif)/{print NR": "$0" (block end)";f=0} f' $O/cppdefs.h \
+  | grep -E "REGIONAL|block end|BIOLOGY|BIO_|PISCES|key_|OXYGEN|NITROUS|DIAGNOSTICS_BIO|DIURNAL|PASSIVE_TRACER|TS_HADV|TNUDG|TCLIM|MPI_NOLAND"
+echo "-- cppdefs_dev.h:"
+grep -n -E "BIOLOGY|BIO_|PISCES|OXYGEN" $O/cppdefs_dev.h | head -60
+echo "-- R4 compiled bio macros (expect none):"
+grep -E "BIOLOGY|BIO_|PISCES|OXYGEN" $R4/EVIDENCE/compiled_cpp_macros.txt || echo "none"
+
+sec "4. param.h: tracer counts and bio tracer indices"
+grep -n -E "ntrc_bio|indxNO3|indxChla|indxPhy|indxZoo|indxDet|indxSDet|indxO2|NT=|NTA=|ntrc_diabio|NumFluxTerms|NumVSinkTerms|NumGasExcTerms" $O/param.h | head -60
+
+sec "5. Bio tracer names (init_scalars.F) -- these become NetCDF variable names"
+grep -n -A1 -E "vname\(1, *indx(NO3|NH4|PO4|Si|Fe|Chl|Phy|Zoo|Det|SDet|LDet|O2|DIC|TAL|DOC|POC|N2O)" $O/init_scalars.F | head -60
+
+sec "6. How bio tracers enter: initial, boundary, nudging, climatology"
+for f in get_initial.F get_bry.F get_bry_bio.F set_bry.F get_tclima.F set_nudgcof.F ana_initial.F ana_bry.F t3dbc.F; do
+  [ -f $O/$f ] || { echo "$f: absent"; continue; }
+  echo "$f: BIOLOGY mentions $(grep -c 'BIOLOGY' $O/$f), BIO_NChlPZD mentions $(grep -c 'BIO_NChlPZD' $O/$f)"
+done
+echo "-- analytical bio options:"
+grep -n -E "ANA_BIOLOGY|ANA_BRY_BIO|ANA_BIO" $O/*.F $O/*.h 2>/dev/null | head -15
+echo "-- tracer boundary variable names (get_bry.F):"
+grep -n -E "_south|_north|vname\(1, *indxT|itrc" $O/get_bry.F | head -25
+echo "-- get_initial.F tracer reading:"
+grep -n -E "itrc|indxT|nf_inq_varid|lvar|ierr.ne" $O/get_initial.F | head -40
+
+sec "7. NChlPZD parameters, light and sinking (bio_NChlPZD.F, code lines only)"
+f=$O/bio_NChlPZD.F
+if [ -f $f ]; then
+  wc -l $f
+  sed -n '1,320p' $f | grep -v -E '^[!cC*]' | grep -v -E '^[[:space:]]*!' | grep -v -E '^[[:space:]]*$' \
+    | grep -n -E "parameter|real|PAR|srflx|kwater|kChla|wPhy|wDet|wSDet|Vm|K_NO3|mu|BioIter|ITERMAX|theta|CN_|Ivlev|alpha|O2|Q10" | head -110
+else
+  echo "bio_NChlPZD.F ABSENT"
+fi
+
+sec "8. Production croco.in template: blocks that need bio-length lists"
+sha256sum $TPL
+grep -n -E -A2 "^(title|time_stepping|initial|boundary|climatology|primary_history_fields|primary_averages|tracer_diff2|tracer_diff4|vertical_mixing|nudg_cof|sponge|biology|diagnostics_bio|diagbio_avg|diagbioFlux_history_fields|averages|history|restart):" $TPL | cut -c1-160
+
+sec "9. Base five-year chain: 2022-12 restart and 2023-01 inputs (planned test start)"
+$PY - <<'EOF'
+import json, pathlib
+from netCDF4 import Dataset
+H = pathlib.Path('/ibex/project/c2383/CROCO_SETUP/WORK/D0_SPINUP5YR_2016_R1')
+runs = {}
+for m in ('2022-12', '2023-01'):
+    q = H / 'nodes' / f'{m}_qc'
+    try:
+        rep = json.loads((q / 'report.json').read_text()); runs[m] = pathlib.Path(rep['run'])
+        qc = [l for l in (q / 'summary.txt').read_text().splitlines() if 'CHAIN_OUTPUT_QC' in l]
+        e = runs[m] / 'elapsed_seconds.txt'
+        print(m, 'run', runs[m], qc, 'elapsed_s', e.read_text().strip() if e.exists() else '?')
+    except Exception as ex:
+        print(m, 'ERR', ex)
+p = None
+try:
+    inp = json.loads((H / 'inputs.json').read_text())
+    if isinstance(inp, dict):
+        p = inp.get('2023-01')
+        if p is None:
+            for k, v in inp.items():
+                if isinstance(v, dict) and '2023-01' in v:
+                    p = v['2023-01']; break
+    print('inputs.json 2023-01:', json.dumps(p, indent=1)[:1500] if p else f'not found; type {type(inp).__name__}')
+except Exception as ex:
+    print('inputs.json ERR', ex)
+def show(path, label, keep=None):
+    try:
+        with Dataset(path) as d:
+            print(f'-- {label}: {path}')
+            print('   dims', {k: len(v) for k, v in d.dimensions.items()})
+            for n, v in d.variables.items():
+                if keep is None or any(s in n for s in keep):
+                    print(f'   {n} {v.dimensions} {getattr(v, "units", "")}')
+    except Exception as ex:
+        print(f'-- {label} ERR {ex}')
+if '2022-12' in runs:
+    show(runs['2022-12'] / 'croco_rst.nc', '2022-12 restart')
+if p and isinstance(p, dict) and p.get('boundary'):
+    show(p['boundary'], '2023-01 boundary', keep=('time', 'temp', 'salt', 'zeta'))
+EOF
+
+sec "10. Python environment"
+$PY -c "
+for m in ('numpy','scipy','netCDF4','xarray','pandas','copernicusmarine','gsw','matplotlib','cmocean'):
+    try: mod=__import__(m); print(m, getattr(mod,'__version__','?'))
+    except Exception as e: print(m, 'ABSENT')"
+ls -la $HOME/.copernicusmarine/ 2>/dev/null | grep -c credentials | sed 's/^/copernicusmarine credentials files: /'
+
+sec "11. Copernicus Marine BGC and ocean-colour products (catalogue only, no download)"
+timeout 900 $PY - <<'EOF'
+import json, subprocess
+from datetime import datetime, timezone
+CM = '/ibex/project/c2383/CROCO_SETUP/ENVS/croco_pyenv/bin/copernicusmarine'
+PRODUCTS = ['GLOBAL_MULTIYEAR_BGC_001_029', 'GLOBAL_ANALYSISFORECAST_BGC_001_028',
+            'OCEANCOLOUR_GLO_BGC_L4_MY_009_104', 'OCEANCOLOUR_GLO_BGC_L3_MY_009_103',
+            'MULTIOBS_GLO_BIO_BGC_3D_REP_015_010']
+def describe(pid):
+    for cmd in ([CM, 'describe', '--product-id', pid], [CM, 'describe', '--include-datasets', '--contains', pid]):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip().startswith('{'):
+            return json.loads(r.stdout)
+    print(f'  describe failed: {r.stderr.strip()[-300:]}')
+def datasets(o, out):
+    if isinstance(o, dict):
+        if 'dataset_id' in o:
+            out.append(o); return
+        for v in o.values(): datasets(v, out)
+    elif isinstance(o, list):
+        for v in o: datasets(v, out)
+def when(x):
+    try:
+        x = float(x); x = x / 1000 if x > 1e11 else x
+        return datetime.fromtimestamp(x, timezone.utc).strftime('%Y-%m-%d')
+    except Exception:
+        return str(x)[:10]
+def scan(o, names, times, steps):
+    if isinstance(o, dict):
+        if 'short_name' in o: names.add(o['short_name'])
+        if o.get('coordinate_id') == 'time':
+            times.append((o.get('minimum_value'), o.get('maximum_value')))
+        if o.get('coordinate_id') in ('depth', 'elevation') and o.get('values'):
+            steps.add(len(o['values']))
+        for v in o.values(): scan(v, names, times, steps)
+    elif isinstance(o, list):
+        for v in o: scan(v, names, times, steps)
+for pid in PRODUCTS:
+    print(f'== {pid}')
+    cat = describe(pid)
+    if not cat: continue
+    ds = []; datasets(cat, ds)
+    for d in ds:
+        names, times, steps = set(), [], set()
+        scan(d, names, times, steps)
+        t0 = min((t[0] for t in times if t[0] is not None), default=None)
+        t1 = max((t[1] for t in times if t[1] is not None), default=None)
+        print(f"  {d['dataset_id']}: {when(t0)}..{when(t1)} levels {sorted(steps)} vars {' '.join(sorted(names))[:300]}")
+EOF
+
+sec "12. BGC or climatology data already on Ibex"
+ls $ROOT/DATA 2>/dev/null | tr '\n' ' '; echo
+ls $ROOT/DATA/CROCO_PARENT_D0_FORCING 2>/dev/null | tr '\n' ' '; echo
+timeout 180 find $ROOT/DATA -maxdepth 4 \( -iname '*woa*' -o -iname '*bgc*' -o -iname '*no3*' -o -iname '*nitrate*' \
+  -o -iname '*oxygen*' -o -iname '*chl*' -o -iname '*pisces*' -o -iname '*oc-cci*' \) 2>/dev/null | head -30
+
+sec "13. Full CROCO distributions, PISCES sources and pre-processing tools"
+timeout 300 find /ibex/project/c2383 $HOME -maxdepth 4 -type d \( -name PISCES -o -iname 'croco_pytools*' \
+  -o -iname 'croco_tools*' -o -iname 'croco-v*' -o -iname 'croco_v*' \) 2>/dev/null | grep -v '/RUNS/' | head -30 | tee $W/logs/g1_found_dirs.txt
+while read d; do
+  case "$(basename "$d")" in
+    PISCES) echo "-- $d: $(ls "$d" | wc -l) files; namelists:"; find "$(dirname "$d")" -maxdepth 3 -name 'namelist_pisces*' 2>/dev/null | head -5 ;;
+    croco_pytools*|croco_tools*) echo "-- $d: files mentioning no3/pisces/bgc:"; grep -rliE "no3|pisces|bgc|make_biol" "$d" --include=*.py --include=*.m 2>/dev/null | head -10 ;;
+  esac
+done < $W/logs/g1_found_dirs.txt
+
+echo; echo "G1_INVENTORY_DONE $(date -u +%FT%TZ)"
+G1INVEOF
+cat > /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g1_build.slurm <<'G1BLDEOF'
+#!/bin/bash
+#SBATCH --account=pi-foxmd
+#SBATCH --partition=batch
+#SBATCH --job-name=NPZD_BUILD
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=16G
+#SBATCH --time=01:00:00
+#SBATCH --export=NONE
+#SBATCH --output=/ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/logs/g1_build_%j.out
+# NPZD D0 executable, build test G1: a copy of the R4 source (same 12x8 layout, modules, flags, physics keys)
+# with only the biology switches changed in the REGIONAL block of cppdefs.h:
+#   BIOLOGY on, BIO_NChlPZD on (which turns OXYGEN on), BIO_BioEBUS / BIO_N2ChlPZD2 / PISCES off.
+# The job fails unless the source differs from R4 only in cppdefs.h and the jobcomp paths, the compiled macros
+# gain BIOLOGY, BIO_NChlPZD and OXYGEN and lose nothing, and the executable links.
+# It runs nothing; R4 and every running chain are untouched.
+set -euo pipefail
+export LC_ALL=C OMP_NUM_THREADS=1
+ROOT=/ibex/project/c2383/CROCO_SETUP
+R4=$ROOT/BUILDS/CROCO_PARENT_D0/GATE3U_EXACT_RESTART_R4_MPI96_12X8/52219017
+B=$ROOT/BUILDS/CROCO_PARENT_D0/D0_NPZD_R1_MPI96_12X8/$SLURM_JOB_ID
+test ! -e $B
+mkdir -p $B/EVIDENCE
+cp -a $R4/SOURCE $B/SOURCE
+chmod -R u+w $B/SOURCE/OCEAN
+O=$B/SOURCE/OCEAN
+
+python3 - $O/cppdefs.h <<'EOF'
+import re, sys
+p = sys.argv[1]
+L = open(p).read().split('\n')
+start = [i for i, l in enumerate(L) if re.match(r'^#(el)?if\s+defined\s+REGIONAL\b', l)]
+assert len(start) == 1, f'REGIONAL block starts found: {start}'
+s = start[0]
+e = next((i for i in range(s + 1, len(L)) if re.match(r'^#(elif|else|endif)\b', L[i])), len(L))
+print(f'REGIONAL block: lines {s + 1}-{e}')
+
+def setkey(name, on, indent):
+    hits = [i for i in range(s, e) if re.match(rf'^#\s*(define|undef)\s+{name}\b', L[i])]
+    assert len(hits) == 1, f'{name}: {len(hits)} define/undef lines in REGIONAL block'
+    i = hits[0]
+    new = f"#{' ' * indent}{'define' if on else 'undef '} {name}"
+    if re.match(rf'^#\s*{"define" if on else "undef"}\s+{name}\b', L[i]):
+        print(f'line {i + 1}: {name} already {"on" if on else "off"}: {L[i].strip()}')
+    else:
+        print(f'line {i + 1}: {L[i].strip()!r} -> {new.strip()!r}')
+        L[i] = new
+
+setkey('BIOLOGY', True, 1)
+setkey('BIO_NChlPZD', True, 2)
+setkey('BIO_BioEBUS', False, 2)
+setkey('BIO_N2ChlPZD2', False, 2)
+setkey('PISCES', False, 2)
+ox = [i for i in range(s, e) if re.match(r'^#\s*define\s+OXYGEN\b', L[i])]
+assert ox, 'No "#define OXYGEN" in the REGIONAL block (expected under "ifdef BIO_NChlPZD")'
+print(f'OXYGEN define at line {ox[0] + 1}')
+open(p, 'w').write('\n'.join(L))
+EOF
+
+n=0
+for old in /ibex/user/meleg/CROCO_SETUP/BUILDS/CROCO_PARENT_D0/GATE3U_EXACT_RESTART_R4_MPI96_12X8/52219017 $R4; do
+  c=$(grep -c "$old" $O/jobcomp || true); n=$((n+c))
+  sed -i "s|$old|$B|g" $O/jobcomp
+done
+echo "jobcomp_paths_redirected=$n"; test $n -ge 3
+if grep -q 'GATE3U_EXACT_RESTART_R4' $O/jobcomp; then echo 'STOP: jobcomp still points at R4'; exit 1; fi
+
+echo "-- source differences from R4 (must be cppdefs.h and jobcomp only):"
+diff -rq $R4/SOURCE $B/SOURCE | tee $B/EVIDENCE/source_diff_files.txt || true
+test "$(diff -rq $R4/SOURCE $B/SOURCE | awk '{print $2}' | xargs -n1 basename | sort | tr '\n' ' ')" = "cppdefs.h jobcomp "
+diff $R4/SOURCE/OCEAN/cppdefs.h $O/cppdefs.h | tee $B/EVIDENCE/cppdefs_h.diff || true
+
+module purge
+module load intel/2022.3 openmpi/4.1.4/intel2022.3 netcdf/4.9.1_intel22
+module list > $B/EVIDENCE/modules.txt 2>&1
+cd $O
+set +e
+t0=$(date +%s)
+./jobcomp --jobs $SLURM_CPUS_PER_TASK > $B/EVIDENCE/jobcomp.stdout 2> $B/EVIDENCE/jobcomp.stderr
+st=$?
+set -e
+echo "compile_exit_status=$st compile_seconds=$(( $(date +%s) - t0 ))"
+test $st -eq 0 || { tail -60 $B/EVIDENCE/jobcomp.stdout $B/EVIDENCE/jobcomp.stderr; exit 1; }
+test -x $B/croco
+echo "-- compiler warnings mentioning bio files (informational):"
+grep -iE "bio|npzd" $B/EVIDENCE/jobcomp.stderr | grep -iE "warn|error" | head -10 || true
+
+cpp -dM -I $B/COMPILE $B/COMPILE/cppdefs.h | sort > $B/EVIDENCE/compiled_cpp_macros.txt
+comm -13 $R4/EVIDENCE/compiled_cpp_macros.txt $B/EVIDENCE/compiled_cpp_macros.txt > $B/EVIDENCE/macros_added.txt
+comm -23 $R4/EVIDENCE/compiled_cpp_macros.txt $B/EVIDENCE/compiled_cpp_macros.txt > $B/EVIDENCE/macros_removed.txt
+echo "-- compiled keys added vs R4:";   cat $B/EVIDENCE/macros_added.txt
+echo "-- compiled keys removed vs R4 (must be none):"; cat $B/EVIDENCE/macros_removed.txt
+for k in BIOLOGY BIO_NChlPZD OXYGEN; do
+  grep -q "^#define $k " $B/EVIDENCE/macros_added.txt || { echo "STOP: $k not compiled in"; exit 1; }
+done
+for k in PISCES BIO_BioEBUS BIO_N2ChlPZD2; do
+  if grep -q "^#define $k " $B/EVIDENCE/compiled_cpp_macros.txt; then echo "STOP: $k compiled in"; exit 1; fi
+done
+test ! -s $B/EVIDENCE/macros_removed.txt
+
+echo "-- tracer counts in the preprocessed source (informational):"
+grep -h -E "parameter *\((ntrc_bio|NT|ntrc_diabio)=" $B/COMPILE/*.f 2>/dev/null | sort | uniq -c | head -8 || true
+echo "-- bio tracer names in the executable (informational):"
+strings $B/croco | grep -E "^(NO3|Chla|CHLA|Phy|PHY|Zoo|ZOO|Det|SDet|DET|O2)[A-Za-z0-9_]*\b" | sort -u | head -20 || true
+grep -c "LLm0=576, MMm0=448, N=32)" $B/COMPILE/param.h || true
+grep -E "NP_XI=12, *NP_ETA=8" $B/COMPILE/param.h | head -2 || true
+
+ldd $B/croco > $B/EVIDENCE/executable_ldd.txt
+if grep -q 'not found' $B/EVIDENCE/executable_ldd.txt; then echo 'STOP: missing libraries'; exit 1; fi
+chmod 0555 $B/croco
+for old in $(dirname $B)/*/BUILD_OK; do
+  test -e "$old" || continue
+  test "$old" = "$B/BUILD_OK" || { mv "$old" "$old.superseded"; echo "set aside $old"; }
+done
+sha256sum $B/croco | awk '{print $1}' > $B/BUILD_OK
+echo "NPZD_BUILD_OK exe=$B/croco sha=$(cat $B/BUILD_OK)"
+G1BLDEOF
+cd /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1 && sha256sum g1_inventory.sh g1_build.slurm
+bash /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g1_inventory.sh 2>&1 | tee $HOME/d0_npzd_g1.txt
+sbatch /ibex/project/c2383/CROCO_SETUP/WORK/D0_NPZD_R1/g1_build.slurm
