@@ -84,7 +84,7 @@ t0=$(date +%s)
 st=$?
 set -e
 echo "compile_exit_status=$st compile_seconds=$(( $(date +%s) - t0 ))"
-test $st -eq 0 || { tail -60 $B/EVIDENCE/jobcomp.stdout $B/EVIDENCE/jobcomp.stderr; exit 1; }
+test $st -eq 0 || { tail -n 60 $B/EVIDENCE/jobcomp.stdout $B/EVIDENCE/jobcomp.stderr; exit 1; }
 test -x $B/croco
 echo "-- compiler warnings mentioning bio files (informational):"
 grep -iE "bio|npzd" $B/EVIDENCE/jobcomp.stderr | grep -iE "warn|error" | head -10 || true

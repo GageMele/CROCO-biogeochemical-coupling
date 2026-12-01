@@ -15,6 +15,7 @@
 # would apply to temperature and salinity too. Two extra source edits, each checked to match exactly once:
 #   cppdefs_dev.h  "#undef TS_VADV_FCT"  ->  defined when BIOLOGY is on
 #   step3d_t.F     "#include FCT.h"      ->  wrapped in "if (itrc.gt.isalt)", so only bio tracers are corrected
+# FCT.h refers to the vertical velocity as W, which CROCO 2.1.3 calls We, so the include is wrapped in #define W We.
 # Physics must stay bit-identical to R4; the G3g smoke test checks that.
 # NPZD D0 executable: a copy of the R4 source (same 12x8 layout, modules, flags, physics keys)
 # with only the biology switches changed in the REGIONAL block of cppdefs.h:
@@ -81,9 +82,18 @@ t = open(st).read()
 pat = re.compile(r'^(#\s*ifdef\s+TS_VADV_FCT[ \t]*\n)(#\s*include\s+"FCT\.h"[ \t]*\n)(#\s*endif[^\n]*\n)', re.M)
 hits = pat.findall(t)
 assert len(hits) == 1, f'step3d_t.F: {len(hits)} FCT include blocks'
-t = pat.sub(lambda m: m.group(1) + '          if (itrc.gt.isalt) then\n' + m.group(2) + '          endif\n' + m.group(3), t)
+# FCT.h still calls the vertical velocity W, but CROCO 2.1.3 names it We (compile error #6404 in G3g job 56864015).
+# Take the name from the routine that builds the regular vertical tracer flux, and map W to it around the include.
+cv = open(st.replace('step3d_t.F', 'compute_vert_tracer_fluxes.h')).read()
+o3 = open(st.replace('step3d_t.F', 'ocean3d.h')).read()
+names = sorted(set(re.findall(r'\b(We|Wi|W)\s*\(\s*i\s*,\s*j\s*,\s*k\s*\)', cv)))
+print(f'vertical velocity names in compute_vert_tracer_fluxes.h: {names}')
+assert 'We' in names and re.search(r'\bWe\s*\(', o3), 'expected We in compute_vert_tracer_fluxes.h and ocean3d.h'
+assert not re.search(r'^\s+real\s+W\s*\(', o3, re.M), 'ocean3d.h declares W: FCT.h should compile as is'
+t = pat.sub(lambda m: m.group(1) + '          if (itrc.gt.isalt) then\n#   define W We\n' + m.group(2)
+            + '#   undef W\n          endif\n' + m.group(3), t)
 open(st, 'w').write(t)
-print('step3d_t.F: FCT.h applied only for itrc > isalt')
+print('step3d_t.F: FCT.h applied only for itrc > isalt, with W mapped to We')
 FCTEOF
 
 n=0
@@ -111,7 +121,7 @@ t0=$(date +%s)
 st=$?
 set -e
 echo "compile_exit_status=$st compile_seconds=$(( $(date +%s) - t0 ))"
-test $st -eq 0 || { tail -60 $B/EVIDENCE/jobcomp.stdout $B/EVIDENCE/jobcomp.stderr; exit 1; }
+test $st -eq 0 || { tail -n 60 $B/EVIDENCE/jobcomp.stdout $B/EVIDENCE/jobcomp.stderr; exit 1; }
 test -x $B/croco
 echo "-- compiler warnings mentioning bio files (informational):"
 grep -iE "bio|npzd" $B/EVIDENCE/jobcomp.stderr | grep -iE "warn|error" | head -10 || true
