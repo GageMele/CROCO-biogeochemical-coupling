@@ -30,7 +30,27 @@ by WOA23 in G4). Volume-mean O2 is 80 because the deep water dominates. Chl:C
 is 0.006 at the surface and 0.026 at the chlorophyll maximum, both below the
 model maximum 0.0535. South edge has the shallower nitracline (2.6 at 100 m),
 north edge the deeper one (0.4). Below about 300 m CHLA, PHYTO, ZOO and DET sit
-at the 0.01 floor. Smoke test 56838819 running.
+at the 0.01 floor.
+
+### G3b smoke test (job 56838819, 1 h 45 min): FAIL on negative values only
+
+| Check | Result |
+|---|---|
+| All four runs (A physics 5 d, B NPZD 5 d, C 2 d, D 3 d from C) | exit 0, MAIN: DONE |
+| Cost | 448 vs 342 s per model day: **NPZD = 1.31 x physics** (about 2.1 h per month, 25 h per year on one node) |
+| Physics with NPZD vs without, after 5 days | **identical** (max difference 0 in zeta, u, v, temp, salt): biology does not feed back, and three ghost points change nothing |
+| Restart 2 + 3 days vs 5 days | **exact** (0 difference in all physics and all six bio tracers) |
+| Negative values at the end of B | NO3 43,845 wet points (min -0.77), CHLA 134 (-0.026), PHYTO 142 (-0.007), ZOO 4, O2 3 (-2.9), DET none |
+| Nitrogen inventory | -0.86 % in 5 days (open boundaries); NO3 domain mean 13.01 -> 12.91, O2 80.3 -> 81.3 |
+| Output size per 5 days | B: history 9.1 GB, averages 2.4 GB, restart 1.6 GB (about twice physics) |
+
+About 0.5 % of wet points have negative NO3, with a minimum of -0.77. That is far
+beyond round-off, so it is most likely an advection undershoot where nitrate goes
+from near zero to several mmol m-3 over a few metres (the nitracline), or a
+boundary effect. G3c (`g3c_diag.py`, read-only) locates the negatives by depth,
+distance from the open edges and bottom depth, shows their growth record by
+record, and lists the compiled advection keys and any positivity code in the
+source. The fix depends on where they are.
 
 Scripts ready: [`ibex/g3`](../ibex/g3). Three chained jobs: corrected build;
 `g3_inputs.py` (start file = base 2022-12 restart + six bio tracers; boundary file
