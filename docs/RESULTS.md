@@ -52,6 +52,28 @@ distance from the open edges and bottom depth, shows their growth record by
 record, and lists the compiled advection keys and any positivity code in the
 source. The fix depends on where they are.
 
+### G3c diagnosis (read-only, 1 December 2026)
+
+- **Where**: 89 % of the negative NO3 is at 50-150 m, levels k = 15-25, in deep-water
+  columns of the interior (only 370 points within 10 rows of an open edge). That is
+  the nitracline, where the start profile goes from 0.003 to 2.5 mmol m-3 within
+  about 30 m.
+- **Shape**: the worst columns show a grid-scale sign flip in the vertical
+  (3.15, -0.77, 0.56, -0.19, 0.15 on consecutive levels); oxygen near
+  36.8E 23.0N shows the same pattern (47.7, -2.9, 99.2). This is a dispersive
+  vertical advection error, not biology and not the boundaries.
+- **When**: 55,000 negative points after the first 6 hours (min -1.31), a peak
+  of 77,000 at 18 hours, then a slow decline to 44,000 by day 5.
+- **Scheme**: bio tracers get WENO5 horizontally (`BIO_HADV_WENO5`) but the
+  physics vertical scheme `TS_VADV_SPLINES`, which is not monotone. Strong
+  vertical motions (tides) acting on the sharp nitracline produce the overshoots.
+- **Inventory**: the domain-mean NO3 fell by 0.105 and O2 rose by 0.99 in 5 days,
+  mostly at 300-1000 m in the interior. Biology is negligible there, and the
+  open boundaries are too far away to explain it within 5 days, so this needs a
+  tracer budget (`DIAGNOSTICS_TS`) to find which term does it.
+- **Next**: G3d reads the source for the vertical advection choices
+  (WENO5, FCT, Akima) and how `bio_NChlPZD.F` handles negative inputs.
+
 Scripts ready: [`ibex/g3`](../ibex/g3). Three chained jobs: corrected build;
 `g3_inputs.py` (start file = base 2022-12 restart + six bio tracers; boundary file
 = base 2023-01 GLORYS boundary + `<TRACER>_south/_north` and every bio time name
