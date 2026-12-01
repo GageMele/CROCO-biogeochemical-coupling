@@ -92,6 +92,21 @@ source. The fix depends on where they are.
   +2.9, interior -0.08 / +0.76 mmol m-3), so the boundaries are the prime
   suspect. G3e prints the exact FCT wiring first.
 
+### G3e / G3f checks (read-only)
+
+- G3e: `cppdefs_dev.h` has an unconditional `#undef TS_VADV_FCT`, and
+  `step3d_t.F` includes `FCT.h` inside the tracer loop just before the vertical
+  flux divergence. G3g edits both: FCT is defined when `BIOLOGY` is on, and the
+  include is wrapped in `if (itrc.gt.isalt)` so only bio tracers are corrected.
+- G3f: the bio boundary data are applied. The boundary rows follow the boundary
+  file (for example O2 at 500 m: file 19.0, row 0 20.2; NO3 at 1000 m: 17.80 vs
+  17.87), so the oxygen gain is not a fallback to the analytical default (250).
+  The largest changes are a few rows inside the edges at 100-300 m (north edge,
+  300 m, row 10: NO3 12.2 -> 9.9, O2 86 -> 111), i.e. water from above moving
+  down. G3g also runs `g3g_inventory.py`, which does the same budget for
+  temperature and salinity in physics run A, to see whether the physics shows
+  the same downward shift.
+
 Scripts ready: [`ibex/g3`](../ibex/g3). Three chained jobs: corrected build;
 `g3_inputs.py` (start file = base 2022-12 restart + six bio tracers; boundary file
 = base 2023-01 GLORYS boundary + `<TRACER>_south/_north` and every bio time name

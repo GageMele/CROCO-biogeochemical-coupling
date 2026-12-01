@@ -24,7 +24,8 @@ submits any jobs. Paste the printed output back into the project thread.
 |---|---|---|
 | G1 | Read-only inventory; NPZD build from the R4 source | Done; build compiled, check too strict |
 | G2 | Bio input code; Copernicus BGC and WOA23 download for 2023 | Done; download 56773859 |
-| G3 | Corrected build; NPZD start and boundary files; 5-day smoke, restart and cost test | Cost 1.31x, restart exact, physics unchanged; negative NO3 under diagnosis (G3c) |
+| G3 | Corrected build; NPZD start and boundary files; 5-day smoke, restart and cost test | Cost 1.31x, restart exact, physics unchanged; negative NO3 traced to vertical splines (G3c-f) |
+| G3g | NPZD build with FCT vertical advection for bio tracers only; 5-day smoke rerun; physics inventory check | Ready to run |
 
 Every round also gives the exact upload and run commands. The pattern, from
 Windows PowerShell with the files in Downloads:
