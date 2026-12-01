@@ -19,6 +19,19 @@ live queue poll.
   that differs. Smoke 56774110 was cancelled by the dependency.
 - G3b reruns inputs and smoke with the same build (`g3b_rerun.sh`).
 
+### G3b inputs (job 56838818, passed in 50 s)
+
+Start file (2022-12 restart + six tracers) and January 2023 boundary file (34
+records), no NaN or negative values. Interior start profile matches the source
+check: NO3 0.002 at the surface, 1.0 at 100 m, 4.3 at 150 m, 18.8 at 500 m;
+chlorophyll maximum 0.28 at 100 m; O2 about 200 at the surface, minimum 22 at
+500 m, about 41-44 below 1000 m (the low Copernicus deep oxygen, to be replaced
+by WOA23 in G4). Volume-mean O2 is 80 because the deep water dominates. Chl:C
+is 0.006 at the surface and 0.026 at the chlorophyll maximum, both below the
+model maximum 0.0535. South edge has the shallower nitracline (2.6 at 100 m),
+north edge the deeper one (0.4). Below about 300 m CHLA, PHYTO, ZOO and DET sit
+at the 0.01 floor. Smoke test 56838819 running.
+
 Scripts ready: [`ibex/g3`](../ibex/g3). Three chained jobs: corrected build;
 `g3_inputs.py` (start file = base 2022-12 restart + six bio tracers; boundary file
 = base 2023-01 GLORYS boundary + `<TRACER>_south/_north` and every bio time name
