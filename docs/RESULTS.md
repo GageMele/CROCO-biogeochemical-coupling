@@ -74,6 +74,24 @@ source. The fix depends on where they are.
 - **Next**: G3d reads the source for the vertical advection choices
   (WENO5, FCT, Akima) and how `bio_NChlPZD.F` handles negative inputs.
 
+### G3d source check (read-only)
+
+- `bio_NChlPZD.F` works on `max(t, 0)` and writes back `min(t, 0) + new value`:
+  negative values are kept, not clipped, so biology neither creates nor
+  destroys mass when the advection undershoots, but the negatives persist.
+- `BIOLOGY` only switches on WENO5 for horizontal advection of bio tracers;
+  their vertical advection is the physics `TS_VADV_SPLINES`.
+- CROCO 2.1.3 has `TS_VADV_FCT` (`FCT.h`): Zalesak flux correction of the
+  vertical advective flux, with WENO-style selective limiting (Blossey and
+  Durran 2008) and a final step that guarantees positivity. Off by default,
+  and as a `TS_` key it would also change temperature and salinity.
+- Plan: apply FCT to the bio tracers only (`itrc > isalt`) so physics stays
+  bit-identical to R4, rerun the 5-day test, and add a 1-day `DIAGNOSTICS_TS`
+  run for the inventory drift. The NO3 loss and O2 gain are strongest next to
+  the open edges (per unit volume: rows 0-9 -0.70 / +6.8, rows 10-29 -0.27 /
+  +2.9, interior -0.08 / +0.76 mmol m-3), so the boundaries are the prime
+  suspect. G3e prints the exact FCT wiring first.
+
 Scripts ready: [`ibex/g3`](../ibex/g3). Three chained jobs: corrected build;
 `g3_inputs.py` (start file = base 2022-12 restart + six bio tracers; boundary file
 = base 2023-01 GLORYS boundary + `<TRACER>_south/_north` and every bio time name
