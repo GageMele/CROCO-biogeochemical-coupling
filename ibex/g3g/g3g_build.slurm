@@ -143,9 +143,12 @@ if [ -n "$bad" ]; then echo "STOP: unexpected compiled-key changes: $bad"; exit 
 echo "compiled-key changes are all in the expected set"
 
 echo "-- FCT in the compiled step3d_t (must show the bio-only guard):"
-grep -n -i -A2 "itrc.gt.isalt" $B/COMPILE/step3d_t.f | head -8 || true
-n_fct=$(grep -c -i "Ppos" $B/COMPILE/step3d_t.f || true)
-echo "FCT limiter lines in compiled step3d_t.f: $n_fct"; test "$n_fct" -ge 1 || { echo "STOP: FCT code not compiled in"; exit 1; }
+S3=$(ls $B/COMPILE/step3d_t_.f $B/COMPILE/step3d_t.f 2>/dev/null | head -1)   # jobcomp writes step3d_t_.f
+echo "compiled step3d_t source: $S3"
+grep -n -i -A3 "itrc.gt.isalt" $S3 | head -10 || true
+n_fct=$(grep -c -i "Ppos" $S3 || true); n_we=$(grep -c -i "cff\*We(i,j,k)" $S3 || true)
+echo "FCT limiter lines: $n_fct; FCT lines using We: $n_we"
+test "${n_fct:-0}" -ge 1 -a "${n_we:-0}" -ge 1 || { echo "STOP: FCT code not compiled in"; exit 1; }
 cpp -P -traditional -I$B/COMPILE $B/COMPILE/get_bry_bio.F > $B/EVIDENCE/get_bry_bio_pp.f 2>/dev/null || true
 echo "-- preprocessed get_bry_bio.F: names it asks the boundary file for ($(wc -l < $B/EVIDENCE/get_bry_bio_pp.f) lines):"
 grep -n -i -E "nf_inq_varid|itrc.eq|//'_|vname\(1" $B/EVIDENCE/get_bry_bio_pp.f | head -60 || true
