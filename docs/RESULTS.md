@@ -107,6 +107,20 @@ source. The fix depends on where they are.
   temperature and salinity in physics run A, to see whether the physics shows
   the same downward shift.
 
+### G3g inventory check (read-only, job 56838819 outputs)
+
+Physics run A (R4, no biology) shows the same pattern: over 5 days the domain
+loses volume (mean zeta 0.43 -> 0.30 m), temperature rises by 0.015 and salinity
+falls by 0.035 (domain means), almost all of it in the interior rather than the
+edge rows. At 150-300 m the interior gets warmer (+0.08) and fresher (-0.06),
+which is the same downward shift of the upper-ocean profile that makes NO3 fall
+(-0.06) and O2 rise (+0.45) at those depths. Below 300 m temperature and
+salinity are almost uniform in the Red Sea, so they cannot show it, but NO3 and
+O2 can. Conclusion: the NO3 and O2 drift follows the physics (boundary exchange
+and adjustment of the stratification) and is not a biology or tracer-
+conservation bug. It is not a reason to stop. The G4 pilot will close the budget
+with `DIAGNOSTICS_TS` anyway.
+
 Scripts ready: [`ibex/g3`](../ibex/g3). Three chained jobs: corrected build;
 `g3_inputs.py` (start file = base 2022-12 restart + six bio tracers; boundary file
 = base 2023-01 GLORYS boundary + `<TRACER>_south/_north` and every bio time name
