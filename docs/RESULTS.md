@@ -107,6 +107,21 @@ source. The fix depends on where they are.
   temperature and salinity in physics run A, to see whether the physics shows
   the same downward shift.
 
+### G3g FCT build and smoke (build 56910361, smoke 56910362): NaN from the first step
+
+The FCT build compiled and passed its checks (bio-only guard and `We` in the
+compiled `step3d_t_.f`). In the smoke test runs B and C finished (370 and 380 s
+per model day) but the model's energy lines were NaN from the first output
+(day 8401.04167), so no comparison was made. CROCO's `FCT.h` (dead code in
+2.1.3, switched off unconditionally) divides `Qpos/Ppos` and `Qneg/Pneg` with
+no guard: a cell with no incoming antidiffusive flux that is already at its
+local maximum gives 0/0 = NaN, which happens in every land column (W = 0,
+uniform tracer). G3h guards the three divisions with `max(P, epsil)` (epsil =
+1e-16, already a parameter in `step3d_t.F`). `g3h_nan.sh` (read-only) checks
+where the NaNs were, including whether the physics was hit or only the energy
+sum; the G3h smoke test now runs its physics and restart checks even when B
+logs NaN, and fails on any physics difference from R4.
+
 ### G3g inventory check (read-only, job 56838819 outputs)
 
 Physics run A (R4, no biology) shows the same pattern: over 5 days the domain
