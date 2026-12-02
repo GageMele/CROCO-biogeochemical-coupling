@@ -122,6 +122,14 @@ where the NaNs were, including whether the physics was hit or only the energy
 sum; the G3h smoke test now runs its physics and restart checks even when B
 logs NaN, and fails on any physics difference from R4.
 
+G3h NaN census (`g3h_nan.sh`, 2 December): physics in run B is bit-identical
+to run A at every record checked (max |B-A| = 0, no non-finite values). All six
+bio tracers are NaN at every water and land point from the first history record
+(6 h). The NaN "energy" lines were not physics: in the NPZD build CROCO's energy
+line prints different quantities (13.0, 0.032, 0.015, 0.0127 at the start
+instead of KE, PE, volume), so they carry the bio NaN. This supports the 0/0
+diagnosis.
+
 ### G3g inventory check (read-only, job 56838819 outputs)
 
 Physics run A (R4, no biology) shows the same pattern: over 5 days the domain
