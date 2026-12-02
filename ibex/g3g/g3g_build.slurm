@@ -143,7 +143,8 @@ if [ -n "$bad" ]; then echo "STOP: unexpected compiled-key changes: $bad"; exit 
 echo "compiled-key changes are all in the expected set"
 
 echo "-- FCT in the compiled step3d_t (must show the bio-only guard):"
-S3=$(ls $B/COMPILE/step3d_t_.f $B/COMPILE/step3d_t.f 2>/dev/null | head -1)   # jobcomp writes step3d_t_.f
+S3=$B/COMPILE/step3d_t_.f; [ -f "$S3" ] || S3=$B/COMPILE/step3d_t.f   # jobcomp writes step3d_t_.f
+[ -f "$S3" ] || { echo "STOP: no compiled step3d_t in $B/COMPILE"; ls $B/COMPILE | grep -i step3d; exit 1; }
 echo "compiled step3d_t source: $S3"
 grep -n -i -A3 "itrc.gt.isalt" $S3 | head -10 || true
 n_fct=$(grep -c -i "Ppos" $S3 || true); n_we=$(grep -c -i "cff\*We(i,j,k)" $S3 || true)
