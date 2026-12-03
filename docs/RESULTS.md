@@ -142,6 +142,18 @@ unlimited splines, and FCT.h takes its low-order flux and min/max bounds from
 the predictor field, so negatives made there pass through. Checking with
 `g3i_src.sh` and `g3c_diag.py 56933387`.
 
+### G3i check (read-only): negatives come from the predictor step
+
+`pre_step3d.F` includes `compute_vert_tracer_fluxes.h` with PREDICTOR defined,
+and the spline branch has no predictor variant, so every tracer is advected
+vertically with unlimited splines in the predictor. FCT.h builds its upwind flux
+and min/max bounds from that predictor field. In smoke 56933387 NO3 already had
+36,410 negative points at 6 h, then slowly fell to 23,106; 93 % at 50-150 m,
+levels 15-23, alternating signs in the vertical, 96 % in the interior. CHLA and
+PHYTO: about 10 points at 150-300 m. The start file has a very sharp nitracline
+(0.001 to over 2 within a few levels). G3j makes the predictor's vertical flux
+first-order upwind for bio tracers only.
+
 ### G3g inventory check (read-only, job 56838819 outputs)
 
 Physics run A (R4, no biology) shows the same pattern: over 5 days the domain
