@@ -130,6 +130,18 @@ line prints different quantities (13.0, 0.032, 0.015, 0.0127 at the start
 instead of KE, PE, volume), so they carry the bio NaN. This supports the 0/0
 diagnosis.
 
+### G3h smoke (build 56933386, smoke 56933387): FCT works, negatives reduced but not gone
+
+No NaN. Cost 1.14x physics (390 vs 342 s per model day). Physics after 5 days
+bit-identical to R4 (max |B-A| = 0 for zeta, ubar, vbar, u, v, temp, salt).
+Restart 2+3 days vs 5 days exact for physics and all six bio tracers. Remaining
+negatives: NO3 min -0.595 at 23,106 points (G3: -0.766 at 43,845), CHLA 8 points
+(min -0.004), PHYTO 11 (min -0.002); ZOO, DET and O2 none. Total N -0.86 % in
+5 days (open boundaries). Suspected cause: the tracer predictor still uses
+unlimited splines, and FCT.h takes its low-order flux and min/max bounds from
+the predictor field, so negatives made there pass through. Checking with
+`g3i_src.sh` and `g3c_diag.py 56933387`.
+
 ### G3g inventory check (read-only, job 56838819 outputs)
 
 Physics run A (R4, no biology) shows the same pattern: over 5 days the domain
