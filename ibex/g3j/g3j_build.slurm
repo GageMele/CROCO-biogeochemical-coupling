@@ -194,10 +194,11 @@ n_gp=$(grep -c -i "max(Ppos,epsil)" $S3 || true); n_gn=$(grep -c -i "max(Pneg,ep
 n_raw=$(grep -c -i -E "Qpos/Ppos|Qneg/Pneg" $S3 || true)
 echo "guarded divisions: Ppos $n_gp, Pneg $n_gn; unguarded left: $n_raw"
 test "${n_gp:-0}" -ge 1 -a "${n_gn:-0}" -ge 2 -a "${n_raw:-0}" -eq 0 || { echo "STOP: FCT division guard not compiled in"; exit 1; }
+# (mpc rewrites 0. as 0.D0 in the compiled file, so the check matches "max(We(i,j,k),0")
 P3=$B/COMPILE/pre_step3d_.f; [ -f "$P3" ] || P3=$B/COMPILE/pre_step3d.f
 [ -f "$P3" ] || { echo "STOP: no compiled pre_step3d in $B/COMPILE"; exit 1; }
-grep -n -i -B1 -A4 "max(We(i,j,k),0.)" $P3 | head -8 || true
-n_up=$(grep -c -i "max(We(i,j,k),0.)" $P3 || true); n_ga=$(grep -c -i "itrc.gt.isalt" $P3 || true)
+grep -n -i -B1 -A4 "max(We(i,j,k),0" $P3 | head -8 || true
+n_up=$(grep -c -i "max(We(i,j,k),0" $P3 || true); n_ga=$(grep -c -i "itrc.gt.isalt" $P3 || true)
 echo "predictor upwind lines: $n_up; bio-only guards: $n_ga"
 test "${n_up:-0}" -ge 1 -a "${n_ga:-0}" -ge 1 || { echo "STOP: predictor upwind not compiled in"; exit 1; }
 cpp -P -traditional -I$B/COMPILE $B/COMPILE/get_bry_bio.F > $B/EVIDENCE/get_bry_bio_pp.f 2>/dev/null || true
