@@ -28,7 +28,8 @@ submits any jobs. Paste the printed output back into the project thread.
 | G3g | NPZD build with FCT vertical advection for bio tracers only; 5-day smoke rerun; physics inventory check | Build OK; smoke NaN from step 1 (unguarded 0/0 in FCT.h); drift follows physics |
 | G3h | FCT limiter divisions guarded; NaN census of G3g run B; smoke rerun | No NaN; cost 1.14x; physics identical; restart exact; NO3 negatives halved, not gone |
 | G3i | Read-only: predictor-step vertical advection source; negatives by depth and record | Done: predictor uses unlimited splines |
-| G3j | Upwind predictor vertical flux for bio tracers; build and smoke | Ready to run |
+| G3j | Upwind predictor vertical flux for bio tracers; build and smoke | NO3 negatives 23,106 -> 7,081; rest from horizontal WENO5 |
+| G3k | Column-conserving positivity fix for bio tracers; build and smoke | Ready to run |
 
 Every round also gives the exact upload and run commands. The pattern, from
 Windows PowerShell with the files in Downloads:

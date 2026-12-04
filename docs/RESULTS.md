@@ -154,6 +154,18 @@ PHYTO: about 10 points at 150-300 m. The start file has a very sharp nitracline
 (0.001 to over 2 within a few levels). G3j makes the predictor's vertical flux
 first-order upwind for bio tracers only.
 
+### G3j smoke (build 56996203, smoke 56996204) and G3k
+
+Upwind bio predictor: NO3 negatives fell to 7,081 points (from 23,106; 13,421 at
+6 h instead of 36,410), min -0.69; CHLA 3, PHYTO 2 points. Physics identical,
+restart exact, cost 1.20x. The remaining negatives sit at the nitracline over the
+slope, where the same s-level holds 0 next to 8.8 mmol/m3 (the 5x5 neighbourhood
+of the worst point), with smooth negative patches rather than alternating signs:
+the WENO5 horizontal advection along steep s-levels, which is not positive-
+definite. G3k adds a column-conserving positivity fix for bio tracers at the end
+of each tracer step (negatives set to 0, the same amount taken from the column's
+positive values in proportion), so column inventories are unchanged.
+
 ### G3g inventory check (read-only, job 56838819 outputs)
 
 Physics run A (R4, no biology) shows the same pattern: over 5 days the domain
