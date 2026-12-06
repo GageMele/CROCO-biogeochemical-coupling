@@ -154,6 +154,19 @@ PHYTO: about 10 points at 150-300 m. The start file has a very sharp nitracline
 (0.001 to over 2 within a few levels). G3j makes the predictor's vertical flux
 first-order upwind for bio tracers only.
 
+## G4: one-year 2023 pilot (scripts ready, 6 December 2026)
+
+`ibex/g4/g4_chain.py`: a Slurm array builds the twelve 2023 bio boundary files
+(base chain GLORYS boundary + Copernicus bio, same code as G3), then twelve chained
+96-rank month jobs (each waits for its boundary file and the previous month). 2023-01
+starts from the G3 start file; later months from the previous G4 restart. History is
+daily (6-hourly would be about 55 GB per month with bio). Each month's check: restart
+continuity for physics and bio, physics against the base chain's same month (should
+be identical), bio min / negatives below -1e-3 / non-finite, volume means by depth
+band, surface chlorophyll daily means, nitrogen inventory. Not in G4 (follow-ups):
+WOA23 deep blend (kept the same source as the start file for consistency; WOA23 for
+validation) and DIAGNOSTICS_TS / DIAGNOSTICS_BIO budgets (need a rebuild).
+
 ### G3k smoke (build 57140579, smoke 57140580): effectively PASS
 
 Column-conserving positivity fix: NO3 negatives 7,081 -> 19 points, min -0.0005

@@ -30,6 +30,7 @@ submits any jobs. Paste the printed output back into the project thread.
 | G3i | Read-only: predictor-step vertical advection source; negatives by depth and record | Done: predictor uses unlimited splines |
 | G3j | Upwind predictor vertical flux for bio tracers; build and smoke | NO3 negatives 23,106 -> 7,081; rest from horizontal WENO5 |
 | G3k | Column-conserving positivity fix for bio tracers; build and smoke | Pass (19 NO3 points at -0.0005; physics identical; restart exact; 1.15x) |
+| G4 | One-year 2023 pilot: 12 bio boundary files, 12 chained months, per-month checks (continuity, physics vs base chain, bio stats) | Ready to run |
 
 Every round also gives the exact upload and run commands. The pattern, from
 Windows PowerShell with the files in Downloads:
