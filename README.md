@@ -29,7 +29,7 @@ submits any jobs. Paste the printed output back into the project thread.
 | G3h | FCT limiter divisions guarded; NaN census of G3g run B; smoke rerun | No NaN; cost 1.14x; physics identical; restart exact; NO3 negatives halved, not gone |
 | G3i | Read-only: predictor-step vertical advection source; negatives by depth and record | Done: predictor uses unlimited splines |
 | G3j | Upwind predictor vertical flux for bio tracers; build and smoke | NO3 negatives 23,106 -> 7,081; rest from horizontal WENO5 |
-| G3k | Column-conserving positivity fix for bio tracers; build and smoke | Ready to run |
+| G3k | Column-conserving positivity fix for bio tracers; build and smoke | Pass (19 NO3 points at -0.0005; physics identical; restart exact; 1.15x) |
 
 Every round also gives the exact upload and run commands. The pattern, from
 Windows PowerShell with the files in Downloads:

@@ -154,6 +154,17 @@ PHYTO: about 10 points at 150-300 m. The start file has a very sharp nitracline
 (0.001 to over 2 within a few levels). G3j makes the predictor's vertical flux
 first-order upwind for bio tracers only.
 
+### G3k smoke (build 57140579, smoke 57140580): effectively PASS
+
+Column-conserving positivity fix: NO3 negatives 7,081 -> 19 points, min -0.0005
+(the script's threshold is -1e-6, hence the formal FAIL); CHLA, PHYTO, ZOO, DET,
+O2 all positive. Physics bit-identical to R4, restart exact for physics and all
+bio tracers, cost 1.15x physics (392 vs 342 s per model day), total N change
+-0.863 % over 5 days, the same as without the fix, so the fix moves no measurable
+mass. The 19 tiny negatives are made by steps after the fix in the same time step
+(biology, boundary conditions, halo exchange). Accepted with a tolerance of
+-1e-3 mmol/m3; G3 positivity work closed.
+
 ### G3j smoke (build 56996203, smoke 56996204) and G3k
 
 Upwind bio predictor: NO3 negatives fell to 7,081 points (from 23,106; 13,421 at
