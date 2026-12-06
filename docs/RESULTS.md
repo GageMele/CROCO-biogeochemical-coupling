@@ -154,7 +154,18 @@ PHYTO: about 10 points at 150-300 m. The start file has a very sharp nitracline
 (0.001 to over 2 within a few levels). G3j makes the predictor's vertical flux
 first-order upwind for bio tracers only.
 
-## G4: one-year 2023 pilot (scripts ready, 6 December 2026)
+## G4: one-year 2023 pilot (submitted 6 December 2026)
+
+### Submission (6 December, 07:43 UTC)
+
+`g4_chain.py` sha256 `33e53e64593518e0…` (as expected). Inputs array **57328089**
+(tasks 1-12 = 2023-01 … 2023-12) and twelve chained runs **57328090** (2023-01) to
+**57328101** (2023-12); each month waits for its own inputs task and the previous
+month (`2023-02: after 57328089_2,57328090`, and so on). First status: 0 of 12
+boundary files ready, all jobs pending. About 3.5 h per month once a node is
+free, so about 42 h of run time for the year.
+
+### Design
 
 `ibex/g4/g4_chain.py`: a Slurm array builds the twelve 2023 bio boundary files
 (base chain GLORYS boundary + Copernicus bio, same code as G3), then twelve chained

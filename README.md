@@ -6,6 +6,8 @@ NPZD model (CROCO `BIO_NChlPZD` with oxygen), later PISCES.
 - [Plan and tests](docs/PLAN.md)
 - [Results log](docs/RESULTS.md)
 - Ibex scripts, one folder per round: [`ibex/`](ibex/)
+- General lessons for other cases: the skeleton's
+  [NPZD coupling guide](https://github.com/GageMele/croco-skeleton/blob/main/docs/BIOGEOCHEMISTRY_NPZD.md)
 
 The physics setup this builds on is in
 [croco-parent-D0](https://github.com/GageMele/croco-parent-D0) (D0 case) and
@@ -30,7 +32,7 @@ submits any jobs. Paste the printed output back into the project thread.
 | G3i | Read-only: predictor-step vertical advection source; negatives by depth and record | Done: predictor uses unlimited splines |
 | G3j | Upwind predictor vertical flux for bio tracers; build and smoke | NO3 negatives 23,106 -> 7,081; rest from horizontal WENO5 |
 | G3k | Column-conserving positivity fix for bio tracers; build and smoke | Pass (19 NO3 points at -0.0005; physics identical; restart exact; 1.15x) |
-| G4 | One-year 2023 pilot: 12 bio boundary files, 12 chained months, per-month checks (continuity, physics vs base chain, bio stats) | Ready to run |
+| G4 | One-year 2023 pilot: 12 bio boundary files, 12 chained months, per-month checks (continuity, physics vs base chain, bio stats) | Submitted 6 Dec: inputs array 57328089, months 57328090-57328101 (build 57140579) |
 
 Every round also gives the exact upload and run commands. The pattern, from
 Windows PowerShell with the files in Downloads:
