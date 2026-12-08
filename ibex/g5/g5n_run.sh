@@ -7,6 +7,7 @@ NB=/ibex/project/c2383/CROCO_SETUP/WORK/D0_NB32_2023_R1/runs/2024-07
 cd "$W"
 for f in g5n_nest_inputs.py g3_inputs.py; do [ -f "$f" ] || { echo "STOP: $f missing in $W"; exit 1; }; done
 sha256sum g5n_nest_inputs.py
+echo "nest N8 D0 initial block:"; grep -A2 "^initial:" /ibex/project/c2383/CROCO_SETUP/WORK/ONLINE_NEST_R1/n8_nudge/cfg/nudge/croco.in || { echo "STOP: N8 croco.in not found"; exit 1; }
 echo "nb32 July runs:"; ls -d $NB/*/ 2>/dev/null || { echo "STOP: no nb32 July run folder in $NB"; exit 1; }
 for d in $NB/*/; do echo "  $d: $(grep -c 'MAIN: DONE' $d/croco.out 2>/dev/null || echo 0) MAIN: DONE"; \
   grep -A2 '^initial:' $d/croco.in | sed 's/^/    /'; done

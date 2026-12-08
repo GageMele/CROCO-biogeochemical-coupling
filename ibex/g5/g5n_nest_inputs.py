@@ -40,6 +40,7 @@ import g3_inputs as gi  # noqa: E402
 
 ROOT = Path('/ibex/project/c2383/CROCO_SETUP')
 NB32 = ROOT / 'WORK/D0_NB32_2023_R1/runs/2024-07'
+NEST_CROCO_IN = ROOT / 'WORK/ONLINE_NEST_R1/n8_nudge/cfg/nudge/croco.in'   # the D0 croco.in of nest run N8
 OUT = W / 'inputs_nest_2024-07'
 DL = ROOT / 'DATA/CROCO_PARENT_D0_FORCING/BGC_SOURCES_NEST2024_R1' / os.environ.get('SLURM_JOB_ID', 'manual')
 CM = ROOT / 'ENVS/croco_pyenv/bin/copernicusmarine'
@@ -62,21 +63,34 @@ def croco_in_entry(text, key):
     return m.group(1).split(), (m.group(3) or '').split()
 
 
-def nb32_run():
-    runs = sorted(d for d in NB32.glob('*') if (d / 'croco.in').is_file())
-    done = [d for d in runs if 'MAIN: DONE' in (d / 'croco.out').read_text(errors='replace')] \
-        if runs else []
-    print('nb32 runs: ' + ', '.join(f'{d.name}{" (done)" if d in done else ""}' for d in runs))
-    require(len(done) >= 1, f'no finished nb32 run (MAIN: DONE in croco.out) under {NB32}')
-    run = done[-1]
-    text = (run / 'croco.in').read_text()
+def initial_of(croco_in):
+    """(record, resolved restart path) of the initial: block of a croco.in."""
+    text = croco_in.read_text()
     first, second = croco_in_entry(text, 'initial')
-    require(first and first[0].lstrip('-').isdigit(), f'initial block not understood: {first}')
+    require(first and first[0].lstrip('-').isdigit(), f'{croco_in}: initial block not understood: {first}')
     rec = int(first[0])
-    require(rec >= 1, f'nb32 initial record {rec}: expected a restart record (>= 1)')
     rst = Path(first[1] if len(first) > 1 else second[0])
-    rst = (run / rst if not rst.is_absolute() else rst).resolve()
-    b1, b2 = croco_in_entry(text, 'boundary')
+    return rec, (croco_in.parent / rst if not rst.is_absolute() else rst).resolve()
+
+
+def nb32_run():
+    """The nb32 July run whose initial record and file are the ones the nested run N8 starts D0 from."""
+    require(NEST_CROCO_IN.is_file(), f'{NEST_CROCO_IN} missing: cannot tell which D0 restart the nest uses')
+    want = initial_of(NEST_CROCO_IN)
+    print(f'nest N8 D0 initial: record {want[0]} of {want[1]}')
+    runs = sorted(d for d in NB32.glob('*') if (d / 'croco.in').is_file())
+    match = []
+    for d in runs:
+        got = initial_of(d / 'croco.in')
+        done = 'MAIN: DONE' in (d / 'croco.out').read_text(errors='replace') if (d / 'croco.out').is_file() else False
+        print(f'  nb32 run {d.name}: record {got[0]} of {got[1]}{" (done)" if done else ""}')
+        if done and got == want:
+            match.append(d)
+    require(len(match) == 1, f'{len(match)} finished nb32 July runs start from the nest D0 initial record')
+    run = match[0]
+    rec, rst = want
+    require(rec >= 1, f'initial record {rec}: expected a restart record (>= 1)')
+    b1, b2 = croco_in_entry((run / 'croco.in').read_text(), 'boundary')
     bry = Path(b1[-1] if b1 and not b1[0].isdigit() else b2[0])
     bry = (run / bry if not bry.is_absolute() else bry).resolve()
     require(rst.is_file() and bry.is_file(), f'nb32 inputs missing: {rst} {bry}')
@@ -144,9 +158,18 @@ def copy_record(src, dst, rec):
 
 def main():
     require('SLURM_JOB_ID' in os.environ, 'run inside Slurm (g5n_run.sh submits it)')
-    require(not (OUT / 'INPUTS_OK').is_file(), f'{OUT} already finished; move it aside to rebuild')
-    OUT.mkdir(parents=True, exist_ok=True)
     run, rec, rst_src, bry_src = nb32_run()
+    if OUT.exists():
+        rp = OUT / 'report.json'
+        old = json.loads(rp.read_text()) if rp.is_file() else {}
+        if (OUT / 'INPUTS_OK').is_file() and old.get('restart_source') == str(rst_src) \
+                and old.get('restart_record') == rec:
+            print(f'{OUT} already holds record {rec} of {rst_src}: nothing to do\nG5N_INPUTS_OK')
+            return
+        aside = OUT.with_name(f'{OUT.name}.superseded_{os.environ["SLURM_JOB_ID"]}')
+        OUT.rename(aside)
+        print(f'moved the earlier {OUT.name} (from {old.get("restart_source", "an unfinished job")}) to {aside.name}')
+    OUT.mkdir(parents=True)
     build, times, side_lits, concat, lits = gi.bry_names()
     print(f'nb32 run {run}\n  initial record {rec} of {rst_src}\n  boundary {bry_src}\nNPZD build {build}', flush=True)
 
