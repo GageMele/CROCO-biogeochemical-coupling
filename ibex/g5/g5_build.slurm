@@ -85,7 +85,8 @@ echo "jobcomp_paths_redirected=$n"; test $n -ge 3
 if grep -q "$REF" $O/jobcomp; then echo 'STOP: jobcomp still points at 57140579'; exit 1; fi
 echo "-- source differences from 57140579 (must be bio_NChlPZD.F, cppdefs.h and jobcomp; wDet 5 has no bio change):"
 diff -rq $REF/SOURCE $B/SOURCE | tee $B/EVIDENCE/source_diff_files.txt || true
-got=$(diff -rq $REF/SOURCE $B/SOURCE | awk '{print $2}' | xargs -n1 basename | sort | tr '\n' ' ')
+got=$( (diff -rq $REF/SOURCE $B/SOURCE || true) | awk '{print $2}' | xargs -n1 basename | sort | tr '\n' ' ')
+# (diff exits 1 when files differ; under set -e + pipefail that silently ended G5 build 57500192 here)
 want="bio_NChlPZD.F cppdefs.h jobcomp "; [ "$WDET" = 5 ] && want="cppdefs.h jobcomp "
 test "$got" = "$want" || { echo "STOP: source differs in: $got (expected $want)"; exit 1; }
 diff $REF/SOURCE/OCEAN/cppdefs.h $O/cppdefs.h | tee $B/EVIDENCE/cppdefs_h.diff || true

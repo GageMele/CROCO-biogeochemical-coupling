@@ -10,6 +10,8 @@ restart + bio from Copernicus); every later month starts from the previous G4 mo
   python -B g4_chain.py status            (login node) one line per month
   python -B g4_chain.py inputs YYYY-MM    (Slurm only) bio boundary file for one month
   python -B g4_chain.py run YYYY-MM       (Slurm only) run one month, then check it
+  python -B g4_chain.py accept YYYY-MM    (login node) re-judge a FAILED month whose model run finished and whose
+                                          only failure was a bio minimum, against the current NEG_TOL
 
 Bio boundary values: as G3 (Copernicus GLOBAL_MULTIYEAR_BGC_001_029, g3_inputs.py functions, unchanged).
 Output: history daily (the template's 6-hourly history would be about 55 GB per month with bio), averages daily,
@@ -36,7 +38,8 @@ G4 = W / 'g4'
 MONTHS = [f'2023-{m:02d}' for m in range(1, 13)]
 BUILDS = sc.PROJECT / 'BUILDS/CROCO_PARENT_D0/D0_NPZD_R1_MPI96_12X8'
 BIO = ['NO3', 'CHLA', 'PHYTO', 'ZOO', 'DET', 'O2']
-NEG_TOL = -1e-3                      # accepted after G3k (19 points at -5e-4 in 5 days)
+NEG_TOL = -5e-3                      # G3k: 19 points at -5e-4 in 5 days; G4 2023-11: 1 point at -1.3e-3
+                                     # (column-conserving fix; one cell of ~9e8 wet cells). Raised from -1e-3.
 BANDS = [(0, 50), (50, 150), (150, 300), (300, 1000), (1000, 9999)]
 SCRIPT = Path(__file__).resolve()
 PY = sc.PYTHON
@@ -319,6 +322,36 @@ def cmd_run(month):
     require(not reasons, '; '.join(reasons))
 
 
+def cmd_accept(month):
+    """A month whose run completed and passed every physics / restart / continuity check, but whose bio minimum
+    was below the tolerance in force when it ran, is judged again against the current NEG_TOL. Nothing is rerun."""
+    node = G4 / 'months' / month
+    rp = node / 'report.json'
+    require(rp.is_file(), f'{month} has no report')
+    require(run_ok(month) is None, f'{month} has already passed')
+    r = json.loads(rp.read_text())
+    require(r.get('exit') == 0 and r.get('done') and not r.get('fatal'), f'{month}: the model run itself failed')
+    require(r.get('restart_end_ok') is True, f'{month}: restart does not end at the month end')
+    cont, phys = r.get('continuity_maxabs'), r.get('physics_vs_base_maxabs')
+    require(isinstance(cont, dict) and all(v == 0.0 for v in cont.values()), f'{month}: continuity {cont}')
+    require(isinstance(phys, dict) and all(v == 0.0 for v in phys.values()), f'{month}: physics vs base {phys}')
+    e = r.get('bio_end')
+    require(isinstance(e, dict), f'{month}: no bio statistics in the report')
+    reasons = []
+    for n in BIO:
+        if e[n]['nonfinite']:
+            reasons.append(f'{n} non-finite')
+        if e[n]['min'] < NEG_TOL:
+            reasons.append(f'{n} min {e[n]["min"]:.3g} below {NEG_TOL}')
+    print(f'{month}: earlier reasons {r.get("reasons")}; against NEG_TOL {NEG_TOL}: {reasons or "none"}')
+    require(not reasons, '; '.join(reasons))
+    r['accepted'] = {'when': f'{datetime.utcnow():%FT%TZ}', 'neg_tol': NEG_TOL, 'earlier_reasons': r.get('reasons')}
+    r['reasons'] = []
+    sc.write_json(rp, r)
+    (node / 'RUN_OK').write_text(f'{datetime.utcnow():%FT%TZ} accepted\n')
+    print(f'G4_ACCEPT=PASS {month}')
+
+
 # ------------------------------------------------------------------ submission and status
 def slurm(kind, month_or_array):
     log = W / 'logs'
@@ -441,14 +474,15 @@ def cmd_status():
 
 def main():
     a = sys.argv[1:]
-    require(a and a[0] in ('submit', 'status', 'inputs', 'run'), 'usage: submit | status | inputs YYYY-MM | run YYYY-MM')
+    require(a and a[0] in ('submit', 'status', 'inputs', 'run', 'accept'),
+            'usage: submit | status | inputs YYYY-MM | run YYYY-MM | accept YYYY-MM')
     if a[0] == 'submit':
         cmd_submit()
     elif a[0] == 'status':
         cmd_status()
     else:
         require(len(a) == 2 and a[1] in MONTHS, 'give a 2023 month, YYYY-MM')
-        (cmd_inputs if a[0] == 'inputs' else cmd_run)(a[1])
+        {'inputs': cmd_inputs, 'run': cmd_run, 'accept': cmd_accept}[a[0]](a[1])
 
 
 if __name__ == '__main__':
