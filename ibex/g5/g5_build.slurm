@@ -112,9 +112,16 @@ test ! -s $B/EVIDENCE/macros_removed.txt || { echo "STOP: compiled keys removed"
 for k in DIAGNOSTICS_BIO DIAGNOSTICS_TS BIOLOGY BIO_NChlPZD OXYGEN TS_VADV_FCT; do
   grep -q "^#define $k " $B/EVIDENCE/compiled_cpp_macros.txt || { echo "STOP: $k not compiled in"; exit 1; }
 done
-BF=$B/COMPILE/bio_NChlPZD_.f; [ -f "$BF" ] || BF=$B/COMPILE/bio_NChlPZD.f
-echo "-- compiled wDet:"; grep -n -i -E 'wDet *=' $BF | head -3
-grep -q -i -E "wDet *= *${WDET}\.0*(D0)?" $BF || { echo "STOP: wDet=$WDET not in the compiled bio_NChlPZD"; exit 1; }
+# The file name jobcomp gives the bio source in COMPILE varies (build 57561879 had no bio_NChlPZD.f): look at every
+# COMPILE file whose name contains nchlpzd, and require the wDet line with this value in at least one of them.
+echo "-- bio files in COMPILE:"; ls $B/COMPILE | grep -i nchlpzd || true
+nw=0
+for f in $(ls $B/COMPILE | grep -i nchlpzd || true); do
+  grep -H -n -i -E 'wDet *=' $B/COMPILE/$f | head -2 || true
+  if grep -q -i -E "wDet *= *${WDET}\.0*(D0)?[ )]" $B/COMPILE/$f; then nw=$((nw+1)); fi
+done
+echo "COMPILE files with wDet=$WDET: $nw"
+test $nw -ge 1 || { echo "STOP: wDet=$WDET not found in the COMPILE copy of bio_NChlPZD"; exit 1; }
 echo "-- bio diagnostic counts in the compiled param.h:"
 grep -n -E 'NumFluxTerms *=|NumVSinkTerms *=|NumGasExcTerms *=|ntrc_diabio *=' $B/COMPILE/param.h | head -12 || true
 echo "-- bio diagnostic variable names (from the executable, informational):"
