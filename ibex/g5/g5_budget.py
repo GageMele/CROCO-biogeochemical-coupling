@@ -247,7 +247,10 @@ def woa_profile(c):
         z = np.asarray(d['depth'][:])
         jj = (la >= BOX['lat'][0]) & (la <= BOX['lat'][1])
         ii = (lo >= BOX['lon'][0]) & (lo <= BOX['lon'][1])
-        f = np.ma.filled(np.ma.asarray(d[f'{c}_an'][0], 'f8'), np.nan)[:, jj][:, :, ii]
+        a = d[f'{c}_an']
+        # The G2 download stored (depth, lat, lon) without a time axis; the NCEI originals have (time, ...).
+        a = a[0] if a.ndim == 4 else a[:]
+        f = np.ma.filled(np.ma.asarray(a, 'f8'), np.nan)[:, jj][:, :, ii]
     prof = np.nanmean(f.reshape(f.shape[0], -1), axis=1) * 1.025  # umol/kg -> mmol m-3
     return [float(np.interp(zz, z, prof, right=np.nan)) for zz in PROFILE_Z], str(files[-1])
 
