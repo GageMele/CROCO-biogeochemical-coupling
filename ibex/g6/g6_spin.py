@@ -291,9 +291,11 @@ def control(month, run, initial):
     text = text[:m.start(1)] + '    ' + ' '.join(tok) + text[m.end(1):]
     m = first_line(text, 'averages')
     tok = m.group(1).split()
-    require(len(tok) >= 4 and tok[2] in (str(86400 // sc.DT), str(21600 // sc.DT)),
+    # CROCO 2.x: "averages: ntsavg, navg, nrpfavg" (3 numbers; the template has "0 1440 0"); older versions put
+    # ldefavg (T/F) first. navg is the number before the last either way.
+    require(len(tok) in (3, 4) and tok[-2] in (str(86400 // sc.DT), str(21600 // sc.DT)),
             f'averages line not the expected daily / 6-hourly form: {tok}')
-    tok[2] = str(steps)
+    tok[-2] = str(steps)
     text = text[:m.start(1)] + '    ' + ' '.join(tok) + text[m.end(1):]
     print(f'history every {steps} steps (start and end records), averages over {steps} steps (one monthly mean)')
     return text
