@@ -88,11 +88,13 @@ def oxygen_units(O):
         s = c[(c.depth < 10) & c.oxy.notna()].oxy
         require(len(s) > 0, f'{cruise}: no near-surface oxygen')
         med = float(s.median())
+        # Above 100 the file is in umol per kg or per litre; the two differ by only 2.5 % and the surface value
+        # cannot tell them apart, so umol/kg (the Sea-Bird SBE 43 processing default) is used for both cruises.
         if med < 10:
             cands = {'ml/l': 44.66, 'mg/l': 31.25}
+            unit = min(cands, key=lambda u: abs(med * cands[u] - 205.0))
         else:
-            cands = {'umol/kg': 1.025, 'umol/l': 1.0}
-        unit = min(cands, key=lambda u: abs(med * cands[u] - 205.0))
+            cands, unit = {'umol/kg': 1.025}, 'umol/kg'
         out[cruise] = (unit, cands[unit])
         say(f'{cruise}: near-surface (0-10 m) oxygen median {med:.3f} -> taken as {unit}, x {cands[unit]} -> '
             f'{med * cands[unit]:.1f} mmol m-3; all depths: min {c.oxy.min():.3f} max {c.oxy.max():.3f}; '
@@ -103,11 +105,13 @@ def oxygen_units(O):
 def binned(O, units):
     O = O.copy()
     O['O2'] = O.oxy * O.cruise.map(lambda c: units[c][1])
-    O['CHLA'] = O.fluo
+    # Fluorescence has spikes (CRG2024: -0.44 to 47) : values outside 0-10 mg m-3 are dropped, and bins use the
+    # median of their scans, for O2 too, so single bad scans do not move a bin.
+    O['CHLA'] = O.fluo.where((O.fluo >= 0) & (O.fluo <= 10))
     O['zbin'] = (np.floor(O.depth / BIN) * BIN + BIN / 2).astype(float)
     return O.groupby(['cruise', 'station', 'zbin']).agg(
-        time=('time', 'first'), lat=('lat', 'first'), lon=('lon', 'first'), O2=('O2', 'mean'), CHLA=('CHLA', 'mean'),
-        temp=('temp', 'mean'), n=('O2', 'size')).reset_index()
+        time=('time', 'first'), lat=('lat', 'first'), lon=('lon', 'first'), O2=('O2', 'median'), CHLA=('CHLA', 'median'),
+        temp=('temp', 'median'), n=('O2', 'size')).reset_index()
 
 
 # ------------------------------------------------------------------ model
@@ -128,8 +132,14 @@ def model_at(B):
     say(f'model file {avg}')
     with Dataset(avg) as d:
         tv = d['scrum_time'] if 'scrum_time' in d.variables else d['time']
-        tt = num2date(tv[:], tv.units, only_use_cftime_datetimes=False)
-        tt = pd.to_datetime([str(x) for x in tt], utc=True)
+        # CROCO's scrum_time units attribute is not a CF string ("second"): it counts seconds since the model
+        # epoch, 2000-01-01 (gi.EPOCH, as in every G3-G6 script). Checked below: the records must fall in the month.
+        if 'since' in getattr(tv, 'units', ''):
+            tt = num2date(tv[:], tv.units, only_use_cftime_datetimes=False)
+            tt = pd.to_datetime([str(x) for x in tt], utc=True)
+        else:
+            tt = pd.to_datetime([gi.EPOCH + pd.Timedelta(seconds=float(x)) for x in tv[:]], utc=True)
+        require(all(x.strftime('%Y-%m') == MODEL_MONTH for x in tt[1:-1]), f'avg record times not in {MODEL_MONTH}: {tt[:3]}')
         say(f'  {len(tt)} daily records {tt[0]} .. {tt[-1]}')
         rows = []
         for st, c in B.groupby('station'):
